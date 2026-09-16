@@ -7,6 +7,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from maestro.cursor_models import resolve_cursor_model
+
 
 def _env_truthy(name: str) -> bool | None:
     raw = os.environ.get(name)
@@ -44,6 +46,7 @@ class Settings:
     timezone: str
     cursor_agent_bin: str
     cursor_agent_timeout: float
+    cursor_agent_default_model: str
     workspace: Path
     state_dir: Path
     prompts_dir: Path
@@ -402,6 +405,14 @@ def load_settings(repo_root: Path | None = None) -> Settings:
             or "/root/.local/bin/cursor-agent"
         ),
         cursor_agent_timeout=default_timeout,
+        cursor_agent_default_model=resolve_cursor_model(
+            str(
+                os.environ.get("MAESTRO_CURSOR_MODEL")
+                or ca_cfg.get("default_model")
+                or "auto"
+            ).strip()
+            or "auto"
+        ).model,
         workspace=workspace,
         state_dir=state_dir,
         prompts_dir=root / "prompts",

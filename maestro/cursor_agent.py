@@ -186,6 +186,7 @@ async def call_cursor_agent_session(
     prompt_path: Path | None,
     state_dir: Path,
     user_request: str,
+    model: str,
     session_context: str | None = None,
     timeout_seconds: float = 3600.0,
     resume_chat_id: str | None = None,
@@ -196,6 +197,9 @@ async def call_cursor_agent_session(
         raise ValueError("user_request must not be empty")
     if not workspace.is_dir():
         raise RuntimeError(f"Workspace is not a directory: {workspace}")
+    model_id = (model or "").strip()
+    if not model_id:
+        raise ValueError("model must be a non-empty cursor-agent model id")
 
     binary = resolve_cursor_agent_bin(bin_path)
     local_id = uuid4().hex[:12]
@@ -233,6 +237,7 @@ async def call_cursor_agent_session(
             [
                 f"session_id={local_id}",
                 f"resume_chat_id={resume_chat_id or ''}",
+                f"model={model_id}",
                 f"started_utc={started.isoformat()}",
                 f"workspace={workspace}",
                 f"prompt={prompt_path}",
@@ -246,14 +251,16 @@ async def call_cursor_agent_session(
         encoding="utf-8",
     )
 
-    cmd = [binary, "--yolo", "--print", "--trust"]
+    # Always pass --model (even Auto) so the CLI sticky default cannot leak across runs.
+    cmd = [binary, "--yolo", "--print", "--trust", "--model", model_id]
     if resume_chat_id:
         cmd.extend(["--resume", resume_chat_id])
     cmd.extend(["--workspace", str(workspace), full_prompt])
     logger.info(
-        "cursor-agent local=%s resume=%s workspace=%s",
+        "cursor-agent local=%s resume=%s model=%s workspace=%s",
         local_id,
         resume_chat_id or "-",
+        model_id,
         workspace,
     )
 

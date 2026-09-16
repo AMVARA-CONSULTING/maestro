@@ -17,6 +17,7 @@ from maestro.cursor_agent import (
     call_cursor_agent_session,
     write_rendered_prompt,
 )
+from maestro.cursor_models import CURSOR_MODEL_AUTO, resolve_cursor_model
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,15 @@ def _validate_args(command: str, args: Any) -> dict[str, Any]:
     if command == "ca":
         return {"text": _as_nonempty_str(args.get("text"), "text")}
     if command == "ca_persist":
-        return {"text": _as_nonempty_str(args.get("text"), "text")}
+        out: dict[str, Any] = {"text": _as_nonempty_str(args.get("text"), "text")}
+        model_raw = args.get("model")
+        if model_raw is None or (isinstance(model_raw, str) and not model_raw.strip()):
+            return out
+        if not isinstance(model_raw, str):
+            raise ValueError("model must be a string when present")
+        # Keep the raw request; Maestro resolves whitelist + Auto fallback at start.
+        out["model"] = model_raw.strip()
+        return out
     raise ValueError(f"unknown command {command!r}")
 
 
@@ -209,6 +218,7 @@ async def run_nl_router_cursor(
     user_text: str,
     via: str,
     timeout_seconds: float,
+    model: str | None = None,
 ) -> NLRouterRun:
     """One cursor-agent call: model returns JSON; parsed and validated in code."""
     ut = user_text.strip() if user_text else "(empty message)"
@@ -223,6 +233,11 @@ async def run_nl_router_cursor(
             agent_result=None,
         )
 
+    # Router must never inherit a sticky CLI model from a persist thread.
+    router_model = (model or "").strip() or CURSOR_MODEL_AUTO
+    resolved = resolve_cursor_model(router_model)
+    router_model = resolved.model
+
     prompt_path = write_rendered_prompt(template)
     try:
         result = await call_cursor_agent_session(
@@ -231,6 +246,7 @@ async def run_nl_router_cursor(
             prompt_path=prompt_path,
             state_dir=state_dir,
             user_request=f"How should the bot respond?\n\nUser message (via={via}):\n{ut}",
+            model=router_model,
             session_context=(
                 "You are Maestro's NL router only. "
                 "Do not edit files, run shell, or explore the repo. "

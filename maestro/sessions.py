@@ -35,6 +35,8 @@ class SessionRecord:
     mentioned_issue_ids: list[int] | None = None
     #: Agent backend for this thread: ``cursor`` (/ca_persist) or ``pi`` (/pi_pers).
     agent: str = "cursor"
+    #: cursor-agent ``--model`` for this thread (ignored when ``agent`` is ``pi``).
+    cursor_model: str = "auto"
 
     @classmethod
     def from_dict(cls, raw: dict) -> SessionRecord:
@@ -51,6 +53,7 @@ class SessionRecord:
         agent_raw = str(raw.get("agent") or "cursor").strip().casefold()
         if agent_raw not in {"cursor", "pi"}:
             agent_raw = "cursor"
+        cursor_model = str(raw.get("cursor_model") or "auto").strip() or "auto"
         return cls(
             thread_id=int(raw["thread_id"]),
             cursor_chat_id=str(raw["cursor_chat_id"]),
@@ -66,6 +69,7 @@ class SessionRecord:
             thread_name=str(raw.get("thread_name") or ""),
             mentioned_issue_ids=mentioned or None,
             agent=agent_raw,
+            cursor_model=cursor_model,
         )
 
 
@@ -151,6 +155,18 @@ class SessionStore:
         if rec is None:
             return None
         rec.cursor_chat_id = chat_id
+        self._sessions[str(thread_id)] = rec
+        self.save()
+        return rec
+
+    def update_cursor_model(
+        self, thread_id: int, cursor_model: str
+    ) -> SessionRecord | None:
+        rec = self.get(thread_id)
+        if rec is None:
+            return None
+        mid = (cursor_model or "").strip() or "auto"
+        rec.cursor_model = mid
         self._sessions[str(thread_id)] = rec
         self.save()
         return rec

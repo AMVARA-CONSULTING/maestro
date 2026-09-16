@@ -38,6 +38,11 @@ from maestro.cursor_agent import (
     create_cursor_chat,
     write_rendered_prompt,
 )
+from maestro.cursor_models import (
+    CURSOR_MODEL_AUTO,
+    CURSOR_MODEL_WHITELIST,
+    resolve_cursor_model,
+)
 from maestro.discord_interaction_errors import is_unknown_interaction_error
 from maestro.nl_router import (
     NLInvoke,
@@ -97,14 +102,15 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 **Commands**
 • `/help` — This guide · `/ping` — latency
 • `/list_projects` `[host]` — catalog (`all` or omit = every host)
-• `/ca` `text` — one-shot (no thread; **Stop** on busy status)
-• `/ca_persist` `text` — thread + resume
+• `/ca` `text` — one-shot (no thread; **Stop** on busy status; always **Auto**)
+• `/ca_persist` `text` `[model]` — thread + resume (`model` optional; whitelist; default Auto)
+• `/ca_model` `model` — **inside** cursor persist thread only: set model for later resumes
 • `/pi` `text` — one-shot pi + Ollama gemma4 (**slash only**, not NL)
 • `/pi_pers` `text` — thread + pi session resume (**slash only**, not NL)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca`/`/pi` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session (`clean` = no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
-• `@Maestro` / reply — NL → usually `ca_persist` (never auto-starts `/pi`)
+• `@Maestro` / reply — NL → usually `ca_persist` (never auto-starts `/pi`; router always Auto)
 
 **Also**
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
@@ -548,9 +554,29 @@ class MaestroBot(discord.Client):
             name="ca_persist",
             description="Start a persistent Cursor session in a Discord thread",
         )
-        @app_commands.describe(text="First prompt / task for the persisted session")
-        async def ca_persist_cmd(interaction: discord.Interaction, text: str) -> None:
-            await bot._run_ca_persist_slash(interaction, text=text)
+        @app_commands.describe(
+            text="First prompt / task for the persisted session",
+            model="Optional cursor-agent model (whitelist; default Auto)",
+        )
+        async def ca_persist_cmd(
+            interaction: discord.Interaction,
+            text: str,
+            model: str | None = None,
+        ) -> None:
+            await bot._run_ca_persist_slash(interaction, text=text, model=model)
+
+        @self.tree.command(
+            name="ca_model",
+            description="Set cursor-agent model for this persist thread only",
+        )
+        @app_commands.describe(
+            model="Model id (whitelist). Use auto to return to Auto.",
+        )
+        async def ca_model_cmd(
+            interaction: discord.Interaction,
+            model: str,
+        ) -> None:
+            await bot._run_ca_model(interaction, model=model)
 
         @self.tree.command(
             name="pi",
@@ -678,6 +704,7 @@ class MaestroBot(discord.Client):
         project_id: str | None = None,
         proc_slot: AgentProcSlot | None = None,
         outbound_dir: Path | None = None,
+        model: str | None = None,
     ) -> None:
         task = text.strip()
         if not task:
@@ -693,20 +720,30 @@ class MaestroBot(discord.Client):
 
         assert workspace is not None and project_id is not None
 
+        resolved = resolve_cursor_model(
+            model if model is not None else self.settings.cursor_agent_default_model
+        )
+        model_id = resolved.model
+        if resolved.warning:
+            logger.warning(
+                "/ca model fallback source=%s: %s", source, resolved.warning
+            )
+
         logger.info(
-            "/ca source=%s user=%s project=%s persist=%s resume=%s text_len=%s",
+            "/ca source=%s user=%s project=%s persist=%s resume=%s model=%s text_len=%s",
             source,
             user.id,
             project_id,
             persist,
             resume_chat_id or "-",
+            model_id,
             len(task),
         )
         bound = f" · `{project_id}`" if project_id != "none" else ""
         cat_host = project.host if project is not None else self.settings.local_host
         mode = "persist" if persist or resume_chat_id else "ca"
         headline = (
-            f"**Maestro /{mode}** · `{cat_host}`{bound} · cursor-agent"
+            f"**Maestro /{mode}** · `{cat_host}`{bound} · `{model_id}` · cursor-agent"
             f" (runner `{self.settings.local_host}`)"
         )
         beat = StatusHeartbeat(
@@ -740,9 +777,9 @@ class MaestroBot(discord.Client):
         result = None
         try:
             beat.update_detail(
-                f"Running cursor-agent ({project_id})"
+                f"Running cursor-agent ({project_id}) · `{model_id}`"
                 if project_id != "none"
-                else "Running cursor-agent"
+                else f"Running cursor-agent · `{model_id}`"
             )
             try:
                 result = await call_cursor_agent_session(
@@ -751,6 +788,7 @@ class MaestroBot(discord.Client):
                     prompt_path=prompt_path,
                     state_dir=self.settings.state_dir,
                     user_request=task,
+                    model=model_id,
                     session_context=self._ca_session_context(
                         user=user,
                         source=source,
@@ -978,6 +1016,7 @@ class MaestroBot(discord.Client):
                 outbound_dir=oneshot_outbound_dir(
                     self.settings.state_dir, interaction.id
                 ),
+                model=CURSOR_MODEL_AUTO,
             )
         finally:
             keep_stop = False
@@ -1388,7 +1427,11 @@ class MaestroBot(discord.Client):
             )
 
     async def _run_ca_persist_slash(
-        self, interaction: discord.Interaction, *, text: str
+        self,
+        interaction: discord.Interaction,
+        *,
+        text: str,
+        model: str | None = None,
     ) -> None:
         if not self._is_allowed(interaction.user.id):
             await interaction.response.send_message(_DENY, ephemeral=True)
@@ -1422,12 +1465,53 @@ class MaestroBot(discord.Client):
                 notify_message=await interaction.original_response(),
                 source="slash-persist",
                 guild_id=guild_id,
+                cursor_model=model,
             )
         except Exception as e:
             logger.exception("ca_persist failed")
             await self._edit_interaction(
                 interaction, f"**ca_persist failed**\n{type(e).__name__}: {e}"
             )
+
+    async def _run_ca_model(
+        self, interaction: discord.Interaction, *, model: str
+    ) -> None:
+        """Set cursor_model for the active persist thread only (not home / oneshot)."""
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        ch = interaction.channel
+        if not isinstance(ch, discord.Thread):
+            await interaction.response.send_message(
+                "`/ca_model` only works **inside** a Maestro cursor persist thread "
+                "(not the home channel).",
+                ephemeral=True,
+            )
+            return
+        rec = self.sessions.get_active(ch.id)
+        if rec is None:
+            await interaction.response.send_message(
+                "No active Maestro session for this thread.",
+                ephemeral=True,
+            )
+            return
+        if (rec.agent or "cursor").casefold() == "pi":
+            await interaction.response.send_message(
+                "This thread is **pi** — `/ca_model` applies to cursor-agent threads only.",
+                ephemeral=True,
+            )
+            return
+        resolved = resolve_cursor_model(model)
+        prev = (rec.cursor_model or CURSOR_MODEL_AUTO).strip() or CURSOR_MODEL_AUTO
+        self.sessions.update_cursor_model(ch.id, resolved.model)
+        bits = [
+            f"**cursor model** · `{prev}` → `{resolved.model}`",
+            "Applies to the **next** resume in this thread (in-flight run unchanged).",
+            f"Whitelist: {', '.join(f'`{m}`' for m in sorted(CURSOR_MODEL_WHITELIST))}",
+        ]
+        if resolved.warning:
+            bits.insert(1, f"⚠ {resolved.warning}")
+        await interaction.response.send_message("\n".join(bits))
 
     async def _post_original_msg(self, thread: discord.Thread, text: str) -> None:
         """Echo the operator's first prompt into the new persist thread."""
@@ -1551,11 +1635,20 @@ class MaestroBot(discord.Client):
         source_message: discord.Message | None = None,
         guild_id: int | None = None,
         agent: str = "cursor",
+        cursor_model: str | None = None,
     ) -> discord.Thread:
         agent_kind = (agent or "cursor").strip().casefold()
         if agent_kind not in {"cursor", "pi"}:
             agent_kind = "cursor"
         is_pi = agent_kind == "pi"
+
+        model_warning: str | None = None
+        if is_pi:
+            session_model = CURSOR_MODEL_AUTO
+        else:
+            resolved = resolve_cursor_model(cursor_model)
+            session_model = resolved.model
+            model_warning = resolved.warning
 
         async def _notify(content: str) -> None:
             if notify_message is None:
@@ -1668,6 +1761,7 @@ class MaestroBot(discord.Client):
             thread_name=name,
             mentioned_issue_ids=extract_issue_ids(first_text) or None,
             agent=agent_kind,
+            cursor_model=session_model if not is_pi else CURSOR_MODEL_AUTO,
         )
         self.sessions.upsert(rec)
 
@@ -1678,7 +1772,10 @@ class MaestroBot(discord.Client):
         resume_note = (
             "Messages in the thread continue **pi** (`--session-id`)."
             if is_pi
-            else "Messages in the thread continue Cursor (`--resume`)."
+            else (
+                f"Messages in the thread continue Cursor (`--resume`) · "
+                f"model `{session_model}`."
+            )
         )
         home_body = (
             f"**Maestro /{cmd_label}** · `{project_id}` · `{catalog_host}`{remote_note}\n"
@@ -1698,10 +1795,19 @@ class MaestroBot(discord.Client):
                 f"(home <#{home.id}>) · `{project_id}` · `{catalog_host}`{remote_note}"
             )
 
+        ready_bits = [
+            f"Persistent session ready · project `{project_id}` · "
+            f"catalog host `{catalog_host}` · agent `{agent_kind}`"
+        ]
+        if not is_pi:
+            ready_bits.append(f"cursor model `{session_model}`")
+        ready_line = " · ".join(ready_bits) + "."
+        if model_warning:
+            ready_line += f"\n⚠ {model_warning}"
         await thread.send(
-            f"Persistent session ready · project `{project_id}` · catalog host `{catalog_host}` · agent `{agent_kind}`.\n"
-            f"Send messages here to continue. `/stop_ca` stops the current run · "
-            f"`/thread_end` destroys this thread."
+            f"{ready_line}\n"
+            f"Start prompts with **@Maestro**. `/ca_model` changes this thread's model · "
+            f"`/stop_ca` stops the current run · `/thread_end` destroys this thread."
         )
         await self._post_original_msg(thread, text.strip())
         chat_log.info(
@@ -1743,7 +1849,8 @@ class MaestroBot(discord.Client):
         slot = AgentProcSlot()
         self._thread_slots[thread_id] = slot
         status_msg = await channel.send(
-            f"**Busy** · running resume…\n> {preview}",
+            f"**Busy** · running resume · `{rec.cursor_model or CURSOR_MODEL_AUTO}`…\n"
+            f"> {preview}",
             view=stop_view,
         )
         keep_stop = True
@@ -1815,6 +1922,7 @@ class MaestroBot(discord.Client):
                     project_id=rec.project_id,
                     proc_slot=slot,
                     outbound_dir=out_dir,
+                    model=(rec.cursor_model or CURSOR_MODEL_AUTO),
                 )
             self._rich_done.add(thread_id)
         except AgentCancelled:
@@ -1969,6 +2077,7 @@ class MaestroBot(discord.Client):
                 prompt_path=None,
                 state_dir=self.settings.state_dir,
                 user_request="\n".join(prompt_parts),
+                model=CURSOR_MODEL_AUTO,
                 timeout_seconds=_CLOSE_SUMMARY_TIMEOUT,
                 resume_chat_id=rec.cursor_chat_id,
                 inject_prompt_template=False,
@@ -2333,6 +2442,7 @@ class MaestroBot(discord.Client):
                 user_text=user_text,
                 via=via,
                 timeout_seconds=self.settings.nl_router_timeout,
+                model=CURSOR_MODEL_AUTO,
             )
             outcome = route_run.outcome
             if route_run.agent_result is not None:
@@ -2446,6 +2556,12 @@ class MaestroBot(discord.Client):
             return
         if cmd == "ca_persist":
             text = str(args.get("text") or "").strip()
+            model_arg = args.get("model")
+            model_req = (
+                str(model_arg).strip()
+                if isinstance(model_arg, str) and model_arg.strip()
+                else None
+            )
             if status_message is None:
                 status_message = await message.reply(
                     "Creating persist session…", mention_author=False
@@ -2462,6 +2578,7 @@ class MaestroBot(discord.Client):
                     source="nl-persist",
                     source_message=message,
                     guild_id=getattr(message.guild, "id", None),
+                    cursor_model=model_req,
                 )
             except Exception as e:
                 logger.exception("nl ca_persist failed")
@@ -2520,6 +2637,7 @@ class MaestroBot(discord.Client):
                     outbound_dir=oneshot_outbound_dir(
                         self.settings.state_dir, message.id
                     ),
+                    model=CURSOR_MODEL_AUTO,
                 )
             finally:
                 keep_stop = False

@@ -18,7 +18,7 @@ Schema:
 
 - `ping` — args `{}` — connectivity / latency check only
 - `help` — args `{}` — list commands
-- `list_projects` — args `{"host":"all"}` (optional; omit or `all` = every host; or `lu-zero` / `lu-one` / `lu-oracle` / `amvara2` / `amvara3` / `amvara4` / `amvara6` / `amvara8` / `amvara9` / `amvara10`)
+- `list_projects` — args `{"host":"all"}` (optional; omit or `all` = every host; or a concrete host id from the live catalog)
 - `ca` — args `{"text":"<non-empty task>"}` — one-shot cursor-agent (no Discord thread; always Auto)
 - `ca_persist` — args `{"text":"<non-empty first task>","model":"<optional>"}` — persistent Discord thread + Cursor `--resume` session. Omit `model` (or use `auto`) unless the operator clearly asks for an allowed non-Auto model for **that** thread. Allowed non-Auto id today: `claude-opus-4-8-high` only. Never invent other model ids.
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)

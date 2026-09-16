@@ -1,0 +1,17 @@
+{
+  "host": "example-host",
+  "description": "Sanitized catalog host shape. Copy to <hostname>.json on the Maestro host only.",
+  "ssh_alias": "example-host",
+  "projects": [
+    {
+      "id": "example-bot",
+      "kind": "bot",
+      "path": "/path/to/project",
+      "summary": "Example catalogued project.",
+      "context": "contexts/example-bot",
+      "aliases": ["example"],
+      "active": true,
+      "redmine_doc_issue_id": 0
+    }
+  ]
+}

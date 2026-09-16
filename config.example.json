@@ -1,0 +1,45 @@
+{
+  "timezone": "Europe/Madrid",
+  "discord": {
+    "guild_id": 0,
+    "channel_id": 0,
+    "homes": [
+      {
+        "guild_id": 0,
+        "channel_id": 0
+      }
+    ],
+    "thread_home_channel_id": 0,
+    "allowed_user_ids": [],
+    "application_id": 0,
+    "nl_commands": true,
+    "message_content_intent": true
+  },
+  "nl": {
+    "enabled": true,
+    "router_timeout_seconds": 180
+  },
+  "cursor_agent": {
+    "enabled": true,
+    "bin_path": "/usr/local/bin/cursor-agent",
+    "timeout_seconds": 3600,
+    "workspace": "/path/to/workspace",
+    "default_model": "auto"
+  },
+  "pi": {
+    "enabled": true,
+    "bin_path": "",
+    "provider": "ollama",
+    "model": "gemma4:latest",
+    "api_key": "ollama",
+    "timeout_seconds": 900,
+    "workspace": "/path/to/workspace",
+    "prompt": "pi-fleet-ops.md",
+    "ollama_base_url": "http://127.0.0.1:11434",
+    "tunnel_script": "/path/to/ollama-tunnel.sh"
+  },
+  "host": {
+    "name": "example-host",
+    "description": "Primary host where Maestro runs."
+  }
+}

@@ -13,8 +13,20 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 
-# Optional local overrides (keep committed config.json as the default shape)
+# Host-local ops inventory (never publish)
+catalog/hosts/*.json
+!catalog/hosts/_example.host.json
+contexts/**
+!contexts/README.md
+config.json
 config.local.json
+
+# Host-bound prompts (fleet map / SSH inventory)
+prompts/ca-lu-zero.md
+prompts/pi-fleet-ops.md
+
+# Company / fiscal brand packs used by invoice & contract skills
+.cursor/skills/**/references/company-*.md
 
 # Restart hint (host-only)
 data/restart-pending

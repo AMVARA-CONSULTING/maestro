@@ -74,26 +74,29 @@ Same thread: read a log here, execute there, return one answer.
 | Path | Role |
 |------|------|
 | `maestro/` | Bot runtime |
-| `catalog/hosts/` | Project index (JSON) |
-| `contexts/` | Per-project `CONTEXT.md` packs |
-| `prompts/` | Agent / NL router prompts |
+| `catalog/hosts/` | Host-local project index (JSON; not committed) |
+| `contexts/` | Host-local `CONTEXT.md` packs (not committed) |
+| `prompts/` | Agent / NL router prompts (fleet prompts host-local) |
 | `.cursor/` | Rules and skills |
 | `docs/` | Brand art + flow PNG |
 | `docs/archify/` | Archify runtime map (JSON / HTML / visual-check) |
 | `systemd/maestro.service` | Service unit |
+| `config.example.json` | Config shape (copy to `config.json`) |
 | `.env.example` | Secret keys (copy to `.env`) |
 
 ## Setup
 
 1. Copy `.env.example` → `.env` and fill Discord (and optional Redmine / OpenCloud) values.
-2. Adjust `config.json` (guild / channel / homes / `allowed_user_ids`).
-3. `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
-4. Install and enable `systemd/maestro.service` (edit paths if needed).
-5. Restart with Discord `/restart_maestro` (or host CLI `python -m maestro.restart_guard operator` when not in an agent session).
+2. Copy `config.example.json` → `config.json` and set guild / channel / homes / `allowed_user_ids`.
+3. Add real `catalog/hosts/<host>.json` and `contexts/<project>/CONTEXT.md` on the Maestro host only (see `_example.host.json` and `contexts/README.md`).
+4. `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+5. Install and enable `systemd/maestro.service` (edit paths if needed).
+6. Restart with Discord `/restart_maestro` (or host CLI `python -m maestro.restart_guard operator` when not in an agent session).
 
 ## Safety
 
-- Never commit `.env`, `data/`, or `.venv/`.
+- Never commit `.env`, `config.json`, `catalog/hosts/*.json` (except the example), `contexts/**`, fleet prompts, or company brand packs.
+- Never commit `data/` or `.venv/`.
 - Agents must not restart the service; only the admin does.
 - Do not post secrets to Discord.
 - Do not wipe end-user data without a scoped admin confirmation.

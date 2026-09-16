@@ -1,0 +1,19 @@
+---
+description: Maestro git commits must use Luipy56 identity; never Maestro
+alwaysApply: true
+---
+
+# Maestro: git commit identity
+
+When creating commits in this repo (`/root/bots/maestro`):
+
+- **Author and committer must be** `Luipy56 <yoelberjaga@gmail.com>`.
+- **Never** commit as `Maestro`, `maestro@…`, `root`, or any bot identity.
+- Do **not** run `git config` to set identity (global or local).
+- Pass identity per command only, for example:
+
+```bash
+git -c user.name='Luipy56' -c user.email='yoelberjaga@gmail.com' commit -m "…"
+```
+
+Or the equivalent `GIT_AUTHOR_*` / `GIT_COMMITTER_*` environment variables for that one command.

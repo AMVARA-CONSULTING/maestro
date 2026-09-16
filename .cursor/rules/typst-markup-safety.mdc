@@ -1,0 +1,18 @@
+---
+description: Prevent Typst markup leaks in generated PDFs (missing # in content mode)
+alwaysApply: true
+---
+
+# Typst markup safety
+
+When writing or compiling Typst (`.typ`) PDFs:
+
+1. Inside content `[...]`, function calls need `#` (example: `[#text(fill: black)[x]]`). Bare `text(...)` / `align(...)` inside `[...]` becomes **visible literal text** and can overlap other columns.
+2. Prefer `#list` / `#enum` or `bullet-item` from brand `common.typ` for bullets. Do not invent narrow-column bullet grids with bare `text(...)[•]`.
+3. After every `typst compile`, run:
+
+```bash
+python3 /root/outils/amvara-docs-typst/scripts/validate_pdf_text.py path/to/file.pdf
+```
+
+Do not deliver a PDF that fails this check. Details: skill `typst-document`.

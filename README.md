@@ -45,7 +45,7 @@ Same thread: read a log here, execute there, return one answer.
 | Capability | What it does |
 |------------|----------------|
 | **NL + slash** | Natural language and slash commands in the same home channel or persist thread |
-| **Persistent sessions** | Discord threads bound to a resumable Cursor chat (`/ca_persist`, follow-ups, busy queue) |
+| **Persistent sessions** | Discord threads bound to a resumable Cursor chat (`/ca_persist`; in-thread follow-ups need a leading **@Maestro**; busy queue) |
 | **Attachment ingest** | Reads images, screenshots, logs, PDF, and text-like files from the message |
 | **Outbound media** | Attaches agent files from `data/outbound/` (images, JSON, HTML, PDF, logs, …) to the Discord reply |
 | **File hangar** | Lists / downloads / uploads via OpenCloud WebDAV (survives Discord attachment TTL) |
@@ -62,10 +62,12 @@ Same thread: read a log here, execute there, return one answer.
 | `/list_projects` `[host]` | Catalogued projects |
 | `/ca` | One-shot cursor-agent |
 | `/ca_persist` | Thread + resumable Cursor chat |
+| `/pi` | One-shot pi + Ollama gemma4 (**slash only**, not NL) |
+| `/pi_pers` | Thread + resumable pi session (**slash only**, not NL) |
 | `/stop_ca` | Stop this thread's run + clear its queue |
 | `/thread_end` `[clean]` | Close session, summarize, delete the thread (`clean` skips Redmine) |
 | `/restart_maestro` | Restart the bot (**admin only**) |
-| `@Maestro` / reply | Natural language → usually `ca_persist` |
+| `@Maestro` / reply | Natural language → usually `ca_persist` (never auto-starts `/pi`) |
 
 ## Layout
 

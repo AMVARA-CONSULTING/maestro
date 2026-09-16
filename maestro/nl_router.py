@@ -12,13 +12,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from maestro.cursor_agent import call_cursor_agent_session, write_rendered_prompt
+from maestro.cursor_agent import (
+    CursorAgentResult,
+    call_cursor_agent_session,
+    write_rendered_prompt,
+)
 
 logger = logging.getLogger(__name__)
 
 NL_ALLOWED_COMMANDS: frozenset[str] = frozenset(
     {"ping", "help", "ca", "ca_persist", "list_projects", "restart_maestro"}
 )
+# /pi and /pi_pers are slash-only (never added here).
+
 
 _JSON_OBJ_RE = re.compile(r"\{[\s\S]*\}")
 
@@ -116,6 +122,12 @@ def strip_bot_mention(content: str, bot_user_id: int) -> str:
     return " ".join(text.split()).strip()
 
 
+def starts_with_bot_mention(content: str, bot_user_id: int) -> bool:
+    """True if content (after leading whitespace) begins with <@bot> / <@!bot>."""
+    text = (content or "").lstrip()
+    return bool(re.match(rf"<@!?{bot_user_id}>", text))
+
+
 def try_fast_route(user_text: str) -> NLInvoke | None:
     """Map obvious one-word help/ping/list without calling cursor."""
     t = user_text.strip().casefold()
@@ -180,6 +192,14 @@ def fallback_ca(user_text: str) -> NLInvoke:
     return NLInvoke(command="ca_persist", args={"text": text})
 
 
+@dataclass(frozen=True)
+class NLRouterRun:
+    """Router outcome plus optional cursor-agent result (for token alerts)."""
+
+    outcome: NLRouterOutcome
+    agent_result: CursorAgentResult | None = None
+
+
 async def run_nl_router_cursor(
     *,
     bin_path: str,
@@ -189,16 +209,19 @@ async def run_nl_router_cursor(
     user_text: str,
     via: str,
     timeout_seconds: float,
-) -> NLRouterOutcome:
+) -> NLRouterRun:
     """One cursor-agent call: model returns JSON; parsed and validated in code."""
     ut = user_text.strip() if user_text else "(empty message)"
     fast = try_fast_route(ut)
     if fast is not None:
-        return fast
+        return NLRouterRun(outcome=fast, agent_result=None)
 
     template = prompts_dir / "nl-router.md"
     if not template.is_file():
-        return NLParseError(f"router prompt missing: {template}")
+        return NLRouterRun(
+            outcome=NLParseError(f"router prompt missing: {template}"),
+            agent_result=None,
+        )
 
     prompt_path = write_rendered_prompt(template)
     try:
@@ -225,5 +248,11 @@ async def run_nl_router_cursor(
     if not raw and result.stderr.strip():
         raw = result.stderr.strip()
     if not raw:
-        return NLParseError("router returned empty output")
-    return parse_router_json_text(raw)
+        return NLRouterRun(
+            outcome=NLParseError("router returned empty output"),
+            agent_result=result,
+        )
+    return NLRouterRun(
+        outcome=parse_router_json_text(raw),
+        agent_result=result,
+    )

@@ -54,5 +54,5 @@ Prefer status/logs; recreate/restart only when asked or clearly dead and needed.
 
 1. Need a real browser? Read this skill + the matching CONTEXT pack.
 2. Prefer **`chrome-mcp`**: ensure CDP up → do work → **close extra tabs**.
-3. Use Selenium only if the task needs WebDriver/noVNC or chrome-mcp cannot serve it.
+3. Use Selenium if the task needs WebDriver/noVNC or chrome-mcp cannot serve it.
 4. Never post secrets. Respect protect-user-data for any account content.

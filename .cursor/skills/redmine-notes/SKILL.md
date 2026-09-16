@@ -18,6 +18,21 @@ Not an MCP server. It is a **Maestro skill + catalog field + runtime helper**:
 | `maestro/redmine_notes.py` | API client + `/thread_end` auto close notes |
 | `.env` `REDMINE_*` | Secrets (never Discord) |
 
+## Purpose
+
+This skill covers **how Maestro writes and posts journal notes** on **existing** Redmine tickets (durable work trail).
+
+It does **not** cover human ticket planning: estimation, due date, WIP/Done/review workflow, merge/CI, or rewriting the issue description unless Luipy asks.
+
+| Topic | Create / edit issue (human or separate ask) | Maestro note (this skill) |
+|-------|-----------------------------------------------|---------------------------|
+| Initial description, Need to, related links | Yes | No (unless Luipy asks) |
+| Estimation and due date | Yes | **Never** via this skill |
+| Continuous progress diary | Human wiki habit | **No** for the AI; report when work ends |
+| Screenshots and file uploads | Sometimes useful for humans | **No** by default; only if Luipy asks |
+| Log excerpts pasted as text | Useful | **Yes**, when they prove the result |
+| ASD-STE100 + Textile + collapse | N/A for humans | **Mandatory** for MaestroBot |
+
 ## Account
 
 | Field | Value |
@@ -55,7 +70,13 @@ On `/thread_end`, MaestroBot posts **one** close note. Hierarchy:
 
 1. **Catalog hub** (`redmine_doc_issue_id`, or KM0 fallback `#7594`) when the project is bound.
 2. Else **one** primary work ticket mentioned by the operator (first non-hub id).
-3. Else **Lost & Found `#8077`**.
+3. Else **Maestro hub `#8066`** when:
+   - catalog project is `maestro`, or
+   - catalog project is `none`, or
+   - the session summary looks like **Maestro product** work (bot, skills, rules, `redmine-notes`, restart)
+4. Else **Lost & Found `#8077`**.
+
+**Maestro product mid-session notes** (even if the Discord session is bound to another catalog project such as `redmine`): always post to **`#8066`**, never to `#8077`.
 
 Never fan-out to every `#issue` that appeared in the chat or in agent tables.
 
@@ -76,24 +97,85 @@ KM0 family without a specific `redmine_doc_issue_id` (`km0-auth`, `sunday-update
 
 If a non-KM0 project has no `redmine_doc_issue_id`, ask Luipy before inventing one (close notes still fall back to one primary mention, else `#8077`).
 
-## When to write (during a session)
+## When to write
 
-1. Luipy asks for a Redmine note / ticket update.
-2. Material work happened on **one** clear work ticket → post mid-session note to **that** ticket only.
-3. Project-level documentation trail → catalog hub.
-4. On `/thread_end`, runtime posts the automatic close note unless `clean:True` (agents do not duplicate unless Luipy asks).
+Human wiki habit is frequent progress notes. **That does not apply to Maestro.**
 
-Do not spam. One clear note beats many fragments. Never post the same close text to many tickets.
+1. **Default:** one note when material work for the session is done (or the automatic `/thread_end` close note).
+2. **Mid-session:** only if Luipy asks, or there is a durable partial result that must land in Redmine now.
+3. **Do not** post empty status journals (“still looking”, “WIP”, “checking X”) with no useful result.
+4. Project-level documentation trail → catalog hub (still one note, not a diary).
+5. On `/thread_end`, runtime posts the automatic close note unless `clean:True` (agents do not duplicate unless Luipy asks).
+6. **Never** fan-out: one target ticket / hub; never the same note on every cited `#issue`.
 
-### Close-note body style (same as mid-session)
+Do not spam. One clear note beats many fragments.
 
-Runtime close notes must match mid-session journals:
+### Close-note body style (same as mid-session, keep short)
+
+Runtime close notes must match mid-session journals, but stay **short**:
 
 * Topic `Session update · <project> · <cursor-stamp>`
-* One short lead sentence, then Textile bullets (`* item`)
+* Body = **2–5** Textile bullets of concrete outcomes (1–2 if little happened)
+* Do **not** force full `h3. What / Result / Evidence` scaffolding on close notes
+* No “closed the Discord session…” boilerplate lead
 * No metadata dump (issue id, Discord thread name, stamp repeats)
 * No `<pre>` dump of the Discord summary
 * No “posted automatically” footer
+* No screenshots / file uploads unless Luipy asked
+
+## Content (what the note must answer)
+
+Keep the body short. Prefer lists and `pre.` / `@code@` over long prose.
+
+| Question | Put this |
+|----------|----------|
+| What was done | Concrete action and result |
+| Why / minimal context | Only what is needed to understand the change |
+| Text evidence | Log excerpts, commands, paths, issue/commit IDs when useful |
+| What remains (if any) | Real follow-up only; no filler |
+
+### Include
+
+- Verifiable facts (what changed, where, outcome).
+- **Log excerpts pasted in the note text** when they prove the result (trimmed, no secrets).
+- References: paths, hosts, `#issue`, commit hash, service name.
+- On a fix: what changed and why (not only “fixed”).
+
+### Do not include (unless Luipy asks)
+
+- Screenshots / screen captures (do not attach or inject by default).
+- File attachments (full logs, zips, dumps). Prefer a pasted excerpt.
+- Estimation, due date, or other planning fields on the issue.
+- Secrets or sensitive end-user data.
+- Markdown (`**bold**`, `#` headings, fences, `[text](url)`).
+
+### Recommended Textile structure (inside the collapse)
+
+Shape guide, not a rigid template. Omit empty sections.
+
+```textile
+{{collapse(Short title · project-id · aabbccdd)
+
+h3. What
+
+* …
+
+h3. Result
+
+* …
+
+h3. Evidence
+
+pre. …log excerpt…
+
+h3. Follow-up
+
+* …only if needed…
+
+}}
+```
+
+Short notes may use one lead sentence plus `*` bullets instead of every `h3.`.
 
 ## Note format (mandatory)
 
@@ -103,7 +185,7 @@ Runtime close notes must match mid-session journals:
    - `/thread_end` close summaries that feed Redmine must also be English (runtime prompt enforces this).
 2. **Style:** ASD-STE100 (short sentences, active voice, one idea per sentence, simple tenses).
 3. **Markup:** Redmine **Textile only**. **Never Markdown.**
-4. **Wrap** the whole body in a collapse:
+4. **Wrap** the whole body in a collapse (do **not** break this rule):
 
 ```textile
 {{collapse(Title · Project · cursor-stamp)
@@ -135,12 +217,19 @@ Example: Cursor chat `9b24dbfe-9335-4a0c-be69-d61cf3c57303` →
 | Heading | `h3. Title` | `# Title` / `## Title` |
 | Bullet list | `* item` (start of line) | `- item` as MD list |
 | Numbered | `# item` | `1. item` |
-| Pre / block | `<pre>…</pre>` | fenced ` ``` ` |
+| Pre / block | `pre. …` or `<pre>…</pre>` | fenced ` ``` ` |
 | Line break | blank line between ideas | HTML `<br>` unless needed |
 
 Discord replies may use Markdown. **Journal notes must not.**
 
 ## How to post (from lu-zero)
+
+1. Identify the **target ticket** (catalog hub, operator work ticket, or close-note policy).
+2. Draft the note per Content + Note format (collapse always).
+3. Publish via MaestroBot API (`issue.notes`). Do **not** change planning fields by default.
+4. Confirm to Luipy with the `#issue` (no API key, no secrets).
+
+Do not confuse “update the ticket with a note” with rewriting the issue description or filling estimation/due date.
 
 ```bash
 set -a

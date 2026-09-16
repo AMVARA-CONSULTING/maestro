@@ -7,7 +7,8 @@ alwaysApply: true
 
 ## Behavior
 
-- **Trigger:** `@Maestro` or **reply** to a Maestro message.
+- **Trigger:** `@Maestro` or **reply** to a Maestro message (guild listen channels).
+- **Persist threads:** follow-ups must **start with @Maestro**; no leading ping → ignore (operators can talk in-thread). Reply-to-bot alone does **not** resume a persist thread.
 - **Who:** Discord allowlist (`allowed_user_ids`). `/restart_maestro` stays Luipy only.
 - **Where:** configured Maestro `channel_id` only.
 - **Engine:** cursor-agent router (`prompts/nl-router.md`), **not** Gemma/OpenAI.

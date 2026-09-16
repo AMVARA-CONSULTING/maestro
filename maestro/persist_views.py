@@ -14,12 +14,19 @@ logger = logging.getLogger(__name__)
 
 
 class StopCaView(discord.ui.View):
-    """Stop button on the busy status message (this thread only)."""
+    """Stop button on a busy status message (persist thread or one-shot `/ca`)."""
 
-    def __init__(self, bot: MaestroBot, thread_id: int) -> None:
+    def __init__(
+        self,
+        bot: MaestroBot,
+        run_id: int,
+        *,
+        kind: str = "thread",
+    ) -> None:
         super().__init__(timeout=None)
         self.bot = bot
-        self.thread_id = thread_id
+        self.run_id = run_id
+        self.kind = kind  # "thread" | "oneshot"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not self.bot._is_allowed(interaction.user.id):
@@ -28,7 +35,7 @@ class StopCaView(discord.ui.View):
                 ephemeral=True,
             )
             return False
-        if interaction.channel_id != self.thread_id:
+        if self.kind == "thread" and interaction.channel_id != self.run_id:
             await interaction.response.send_message(
                 "`/stop_ca` / Stop only apply to **this** persist thread.",
                 ephemeral=True,
@@ -41,7 +48,10 @@ class StopCaView(discord.ui.View):
         self, interaction: discord.Interaction, button: discord.ui.Button
     ) -> None:
         await interaction.response.defer()
-        msg = await self.bot.stop_persist_run(self.thread_id)
+        if self.kind == "oneshot":
+            msg = await self.bot.stop_oneshot_run(self.run_id)
+        else:
+            msg = await self.bot.stop_persist_run(self.run_id)
         try:
             await interaction.followup.send(msg)
         except discord.HTTPException as e:

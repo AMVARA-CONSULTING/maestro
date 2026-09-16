@@ -26,20 +26,37 @@ KM0_PROJECT_IDS = frozenset(
 # How many leading hex chars of the Cursor chat UUID go in collapse titles.
 CURSOR_STAMP_LEN = 8
 
-# Global orphan sink when close-note targets are empty (project none, no #issue).
+# Maestro product hub (bot, skills, rules; also close default for project none).
+MAESTRO_HUB_ISSUE_ID = 8066
+
+# Global orphan sink for non-maestro projects without a hub / no #issue.
 # Overridden at runtime by REDMINE_DEFAULT_ISSUE_ID (Maestro Lost & Found).
 MAESTRO_LOST_FOUND_ISSUE_ID = 8077
 
 # Catalog / family hubs. Prefer a work ticket over these when picking one mention.
 DOC_HUB_ISSUE_IDS = frozenset(
     {
-        8066,  # maestro
+        MAESTRO_HUB_ISSUE_ID,  # maestro
         7530,  # opencloud
         7529,  # km0-web
         7605,  # km0-mail
         7594,  # KM0 family fallback
-        8077,  # Lost & Found
+        MAESTRO_LOST_FOUND_ISSUE_ID,  # Lost & Found
     }
+)
+
+# Session text that means Maestro product work → prefer #8066 over L&F.
+_MAESTRO_PRODUCT_RE = re.compile(
+    r"(?i)(?:"
+    r"\bmaestro\b|"
+    r"maestrobot|"
+    r"redmine-notes|"
+    r"bots/maestro|"
+    r"restart[_-]?maestro|"
+    r"restart-pending|"
+    r"maestro-redmine-notes|"
+    r"/restart_maestro\b"
+    r")"
 )
 
 # #8066, issue 8066, ticket 8066, /issues/8066, redmine…/issues/8066
@@ -181,19 +198,32 @@ def pick_primary_mentioned_issue_id(
     return ids[0]
 
 
+def looks_like_maestro_product_work(*texts: str) -> bool:
+    """True when session text is about Maestro bot/product (skills, runtime, rules)."""
+    blob = "\n".join(t for t in texts if t)
+    if not blob.strip():
+        return False
+    return _MAESTRO_PRODUCT_RE.search(blob) is not None
+
+
 def resolve_close_note_issue_id(
     *,
     project_id: str,
     redmine_doc_issue_id: int | None,
     mentioned_issue_ids: list[int] | tuple[int, ...] | None,
     default_issue_id: int | None,
+    session_summary: str | None = None,
 ) -> int | None:
     """Single close-note target.
 
     Hierarchy (exactly one destination):
     1. Catalog project hub (or KM0 fallback #7594)
     2. One primary mentioned work ticket
-    3. Lost & Found (#8077 / REDMINE_DEFAULT_ISSUE_ID)
+    3. Maestro product default → #8066 when:
+       - catalog project is @maestro@, or
+       - catalog project is @none@ (unbound session on Maestro home), or
+       - session summary looks like Maestro product work (skills/bot/rules)
+    4. Lost & Found (#8077 / REDMINE_DEFAULT_ISSUE_ID) for true orphans
     """
     hub = resolve_catalog_doc_issue_id(
         project_id=project_id,
@@ -204,6 +234,11 @@ def resolve_close_note_issue_id(
     primary = pick_primary_mentioned_issue_id(mentioned_issue_ids)
     if primary is not None:
         return primary
+    pid = (project_id or "").strip().casefold()
+    if pid == "maestro" or pid == "none":
+        return MAESTRO_HUB_ISSUE_ID
+    if looks_like_maestro_product_work(session_summary or "", project_id):
+        return MAESTRO_HUB_ISSUE_ID
     return resolve_orphan_fallback_issue_id(default_issue_id)
 
 
@@ -262,8 +297,9 @@ def build_session_close_note(
 ) -> str:
     """Close note in the same Textile / ASD-STE100 style as mid-session notes.
 
-    No metadata dump, no ``<pre>``, no automatic footer. Title stamp carries
-    the Cursor chat id; project id is in the collapse title.
+    Keep it short: outcome bullets only when present. No metadata dump, no
+    ``<pre>``, no automatic footer, no “closed the session” boilerplate.
+    Title stamp carries the Cursor chat id; project id is in the collapse title.
     """
     _ = (issue_id, thread_name)  # signature kept for call-site compatibility
     title = collapse_title(
@@ -273,18 +309,14 @@ def build_session_close_note(
     )
     proj = (project_id or "none").strip() or "none"
     host_s = (host or "unknown").strip() or "unknown"
-    if proj.casefold() == "none":
-        lead = f"Closed the Discord persist session on @{host_s}@."
-    else:
-        lead = (
-            f"Closed the Discord persist session for @{proj}@ "
-            f"on @{host_s}@."
-        )
     summary = discord_summary_to_textile_safe(discord_summary)
     if summary:
-        body = f"{lead}\n\n{summary}"
+        # Bullets carry the facts; collapse title already has project + stamp.
+        body = summary
+    elif proj.casefold() == "none":
+        body = f"No material outcome recorded on @{host_s}@."
     else:
-        body = f"{lead}\n\nNo session summary was available."
+        body = f"No material outcome recorded for @{proj}@ on @{host_s}@."
     return wrap_collapse(title=title, body=body)
 
 

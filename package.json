@@ -1,0 +1,8 @@
+{
+  "name": "maestro",
+  "private": true,
+  "description": "Maestro Discord bot — local pi (pi.dev) coding agent for /pi and /pi_pers",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "^0.85.1"
+  }
+}

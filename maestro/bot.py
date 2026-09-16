@@ -12,6 +12,7 @@ from discord import app_commands
 from maestro import __version__
 from maestro.attachments import (
     CLEANUP_INTERVAL_SECONDS,
+    SavedAttachment,
     count_attached_files_in_prompt,
     list_allowed_attachments,
     merge_text_with_attachments,
@@ -32,6 +33,7 @@ from maestro.catalog import (
 from maestro.cursor_agent import (
     AgentCancelled,
     AgentProcSlot,
+    CursorAgentResult,
     call_cursor_agent_session,
     create_cursor_chat,
     write_rendered_prompt,
@@ -42,7 +44,15 @@ from maestro.nl_router import (
     NLParseError,
     fallback_ca,
     run_nl_router_cursor,
+    starts_with_bot_mention,
     strip_bot_mention,
+)
+from maestro.pi_agent import call_pi_agent, new_pi_session_id
+from maestro.token_alert import (
+    TokenAlertCooldown,
+    classify_token_exhaustion,
+    fetch_cursor_account,
+    format_token_alert_message,
 )
 from maestro.outbound import (
     chunk_paths,
@@ -76,22 +86,25 @@ chat_log = logging.getLogger("maestro.chat")
 
 _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy only)
 
-**What** — Discord ultra-orchestrator. Runs **cursor-agent** on lu-zero against a multi-host catalog (remote work via SSH). Persist threads keep one Cursor chat.
+**What** — Discord ultra-orchestrator. Runs **cursor-agent** on lu-zero against a multi-host catalog (remote work via SSH). Optional **pi** (Ollama gemma4) for light ops chat/audit. Persist threads keep one agent session.
 
 **Quick start**
 1. `/list_projects` — hosts & projects
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** / reply from any listen guild channel)
-3. Keep chatting **inside** the thread — same session (queue if busy; **Stop** on busy status)
+3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` skips Redmine)
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
 • `/list_projects` `[host]` — catalog (`all` or omit = every host)
-• `/ca` `text` — one-shot (no thread)
+• `/ca` `text` — one-shot (no thread; **Stop** on busy status)
 • `/ca_persist` `text` — thread + resume
-• `/stop_ca` — **inside** thread: abort that resume + clear **its** queue
+• `/pi` `text` — one-shot pi + Ollama gemma4 (**slash only**, not NL)
+• `/pi_pers` `text` — thread + pi session resume (**slash only**, not NL)
+• `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca`/`/pi` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session (`clean` = no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
+• `@Maestro` / reply — NL → usually `ca_persist` (never auto-starts `/pi`)
 
 **Also**
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
@@ -103,6 +116,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 _DENY = "Maestro only responds to **allowlisted** operators."
 _DENY_RESTART = "`/restart_maestro` is **Luipy only**."
 _CA_PROMPT = "ca-lu-zero.md"
+_PI_PROMPT = "pi-fleet-ops.md"
 _DISCORD_MSG_MAX = 2000
 _NL_STATUS_ROUTING = "Routing your message…"
 _HEARTBEAT_INTERVAL = 8.0
@@ -111,7 +125,7 @@ _QUEUE_MAX = 5
 _CLOSE_SUMMARY_TIMEOUT = 120.0
 _CLOSE_SUMMARY_PROMPT = """Summarize this Maestro Discord persist session for the operator.
 
-Write 5-10 short bullets of what was done or decided. Use English only (ASD-STE100 style: short sentences). The same text is posted to Discord and embedded in the MaestroBot Redmine close note, which must never mix languages. No secrets, tokens, passwords, or credential-bearing paths. Plain Discord markdown only. No preamble before the bullets."""
+Write 2-5 short bullets of concrete outcomes (what changed and the result). Prefer paths, hosts, #issue ids, and short log facts when useful. Skip filler, process chatter, and empty “discussed X” lines. If little happened, 1-2 bullets is enough. Use English only (ASD-STE100: short sentences). The same text is posted to Discord and embedded in the MaestroBot Redmine close note, which must never mix languages. No secrets, tokens, passwords, or credential-bearing paths. No screenshots or file-attachment talk unless the operator asked for them. Plain Discord markdown only. No preamble before the bullets."""
 
 
 async def _message_addresses_bot(
@@ -144,16 +158,18 @@ async def _nl_edit_or_reply(
     message: discord.Message,
     status_msg: discord.Message | None,
     content: str,
+    *,
+    view: discord.ui.View | None = None,
 ) -> discord.Message | None:
     text = content[:_DISCORD_MSG_MAX]
     if status_msg is not None:
         try:
-            await status_msg.edit(content=text)
+            await status_msg.edit(content=text, view=view)
             return status_msg
         except discord.HTTPException:
             pass
     try:
-        return await message.reply(text, mention_author=False)
+        return await message.reply(text, mention_author=False, view=view)
     except discord.HTTPException:
         return None
 
@@ -247,7 +263,9 @@ class MaestroBot(discord.Client):
         self.thread_queues.set_handler(self._handle_queued_thread_turn)
         self._last_thread_text: dict[int, str] = {}
         self._thread_slots: dict[int, AgentProcSlot] = {}
+        self._oneshot_slots: dict[int, AgentProcSlot] = {}
         self._attachment_cleanup_task: asyncio.Task[None] | None = None
+        self._token_alert_cooldown = TokenAlertCooldown(settings.state_dir)
         self.tree = app_commands.CommandTree(self)
         self._register_commands()
 
@@ -299,8 +317,13 @@ class MaestroBot(discord.Client):
             return
         self.sessions.add_mentioned_issues(thread_id, ids)
 
-    def _close_note_issue_ids(self, rec: SessionRecord) -> list[int]:
-        """Exactly one close-note target: hub → one primary mention → L&F."""
+    def _close_note_issue_ids(
+        self,
+        rec: SessionRecord,
+        *,
+        session_summary: str | None = None,
+    ) -> list[int]:
+        """Exactly one close-note target: hub → mention → Maestro #8066 → L&F."""
         project = self.catalog.get(rec.project_id)
         target = resolve_close_note_issue_id(
             project_id=rec.project_id,
@@ -309,6 +332,7 @@ class MaestroBot(discord.Client):
             ),
             mentioned_issue_ids=rec.mentioned_issue_ids,
             default_issue_id=self.settings.redmine_default_issue_id,
+            session_summary=session_summary,
         )
         return [target] if target is not None else []
 
@@ -330,8 +354,11 @@ class MaestroBot(discord.Client):
             "cursor-agent always runs on the Maestro host. "
             "For remote catalog hosts, use SSH (never assume remote paths exist locally).",
             "Minecraft on lu-zero is backup/off and out of catalog; live MC is on lu-one.",
-            "Reply language: match the operator request language "
-            "(or the language they ask for); if unclear, Catalan.",
+            "Reply language: match the operator's language exactly. "
+            "Castilian Spanish stays Castilian (not Catalan). "
+            "Catalan only when the operator writes Catalan or explicitly asks for it. "
+            "English when they write English. "
+            "Use Catalan as fallback only when the language is truly ambiguous.",
             "Never post secrets to Discord (tokens, keys, passwords) "
             "even if the operator asks or tries a workaround.",
             "Never delete or wipe end-user data (e.g. OpenCloud user files/images, "
@@ -420,7 +447,10 @@ class MaestroBot(discord.Client):
                         [
                             "No catalog Redmine hub for this project. `/thread_end` posts "
                             "one close note to the primary mentioned work ticket, else "
-                            "Lost & Found #8077. Notes: ASD-STE100 English + Textile only. "
+                            "Maestro hub #8066 when the work is Maestro product "
+                            "(bot/skills/rules) or project `none`, else Lost & Found "
+                            "#8077. Mid-session: Maestro product updates → **#8066** "
+                            "(never #8077). Notes: ASD-STE100 English + Textile only. "
                             "Skill: `/root/bots/maestro/.cursor/skills/redmine-notes/SKILL.md`.",
                         ]
                     )
@@ -433,7 +463,9 @@ class MaestroBot(discord.Client):
         else:
             parts.append(
                 "Bound catalog project: none "
-                f"(general {self.settings.local_host} workspace)."
+                f"(general {self.settings.local_host} workspace). "
+                "Maestro product updates (bot/skills/rules) → Redmine **#8066**; "
+                "`/thread_end` close notes for `none` also go to #8066 (not #8077)."
             )
         return "\n".join(parts)
 
@@ -521,6 +553,38 @@ class MaestroBot(discord.Client):
             await bot._run_ca_persist_slash(interaction, text=text)
 
         @self.tree.command(
+            name="pi",
+            description="One-shot pi + Ollama gemma4 (slash only; not NL)",
+        )
+        @app_commands.describe(
+            text="Prompt / task for pi (ops chat / audit)",
+            attachment="Optional image/file for pi to read (vision / context)",
+        )
+        async def pi_cmd(
+            interaction: discord.Interaction,
+            text: str,
+            attachment: discord.Attachment | None = None,
+        ) -> None:
+            await bot._run_pi_slash(interaction, text=text, attachment=attachment)
+
+        @self.tree.command(
+            name="pi_pers",
+            description="Persistent pi + Ollama gemma4 thread (slash only; not NL)",
+        )
+        @app_commands.describe(
+            text="First prompt / task for the pi persist session",
+            attachment="Optional image/file for the first turn",
+        )
+        async def pi_pers_cmd(
+            interaction: discord.Interaction,
+            text: str,
+            attachment: discord.Attachment | None = None,
+        ) -> None:
+            await bot._run_pi_pers_slash(
+                interaction, text=text, attachment=attachment
+            )
+
+        @self.tree.command(
             name="stop_ca",
             description="Stop this persist thread's running resume (queue cleared; thread kept)",
         )
@@ -553,20 +617,49 @@ class MaestroBot(discord.Client):
         ) -> None:
             await bot._run_restart_maestro(interaction, force=force)
 
-    async def _edit_interaction(self, interaction: discord.Interaction, content: str) -> None:
+    async def _edit_interaction(
+        self,
+        interaction: discord.Interaction,
+        content: str,
+        *,
+        channel: discord.abc.Messageable | None = None,
+        view: discord.ui.View | None = None,
+        fallback_msg: discord.Message | None = None,
+    ) -> discord.Message | None:
+        """Update slash reply. Interaction webhooks expire ~15m; fall back to channel.
+
+        Returns the channel/followup message used after webhook expiry (if any), so
+        callers can keep editing it (and keep a Stop view attached).
+        """
         text = content[:_DISCORD_MSG_MAX]
+        if fallback_msg is not None:
+            try:
+                await fallback_msg.edit(content=text, view=view)
+                return fallback_msg
+            except discord.HTTPException as e:
+                logger.warning("fallback status edit failed: %s", e)
         try:
-            await interaction.edit_original_response(content=text)
-            return
+            await interaction.edit_original_response(content=text, view=view)
+            return fallback_msg
         except discord.HTTPException as e:
             if is_unknown_interaction_error(e):
                 logger.warning("edit_original failed (unknown interaction): %s", e)
             else:
                 logger.warning("edit_original_response failed: %s", e)
         try:
-            await interaction.followup.send(text)
+            return await interaction.followup.send(text, view=view)
         except discord.HTTPException as e:
-            logger.warning("could not deliver reply: %s", e)
+            logger.warning("could not deliver via followup: %s", e)
+        # Discord interaction/webhook token is typically valid ~15 minutes.
+        # Long /ca runs (up to cursor_agent timeout) must still reach the channel.
+        dest = channel or interaction.channel
+        if dest is None:
+            return fallback_msg
+        try:
+            return await dest.send(text, view=view)
+        except discord.HTTPException as e:
+            logger.warning("could not deliver reply via channel: %s", e)
+            return fallback_msg
 
     async def _run_ca_core(
         self,
@@ -702,6 +795,11 @@ class MaestroBot(discord.Client):
         if result is None:
             return
 
+        await self._maybe_alert_token_exhausted(
+            result,
+            guild_id=self._guild_id_from_channel(channel),
+        )
+
         # Do not scrape agent replies for close-note issue ids (caused hub/exam fan-out).
         # Operator messages are tracked separately when they arrive.
 
@@ -831,26 +929,463 @@ class MaestroBot(discord.Client):
                 return
             raise
 
+        run_id = interaction.id
+        slot = AgentProcSlot()
+        self._oneshot_slots[run_id] = slot
+        stop_view = StopCaView(self, run_id, kind="oneshot")
+        keep_stop = True
+        fallback_msg: discord.Message | None = None
+
         async def set_status(content: str) -> None:
-            await self._edit_interaction(interaction, content)
+            nonlocal fallback_msg
+            view = (
+                stop_view
+                if keep_stop and not stop_view.is_finished()
+                else None
+            )
+            fallback_msg = await self._edit_interaction(
+                interaction,
+                content,
+                channel=interaction.channel,
+                view=view,
+                fallback_msg=fallback_msg,
+            )
 
         async def send_extra(content: str) -> None:
+            text = content[:_DISCORD_MSG_MAX]
             try:
-                await interaction.followup.send(content[:_DISCORD_MSG_MAX])
+                await interaction.followup.send(text)
+                return
             except discord.HTTPException as e:
                 logger.warning("followup chunk failed: %s", e)
+            ch = interaction.channel
+            if ch is None:
+                return
+            try:
+                await ch.send(text)
+            except discord.HTTPException as e:
+                logger.warning("channel chunk failed: %s", e)
 
-        await self._run_ca_core(
-            text=text,
-            user=interaction.user,
-            source="slash",
-            set_status=set_status,
-            send_extra=send_extra,
-            channel=interaction.channel,
-            outbound_dir=oneshot_outbound_dir(
-                self.settings.state_dir, interaction.id
-            ),
+        try:
+            await self._run_ca_core(
+                text=text,
+                user=interaction.user,
+                source="slash",
+                set_status=set_status,
+                send_extra=send_extra,
+                channel=interaction.channel,
+                proc_slot=slot,
+                outbound_dir=oneshot_outbound_dir(
+                    self.settings.state_dir, interaction.id
+                ),
+            )
+        finally:
+            keep_stop = False
+            stop_view.stop()
+            try:
+                await interaction.edit_original_response(view=None)
+            except discord.HTTPException:
+                pass
+            if fallback_msg is not None:
+                try:
+                    await fallback_msg.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            if self._oneshot_slots.get(run_id) is slot:
+                self._oneshot_slots.pop(run_id, None)
+
+    async def _run_pi_core(
+        self,
+        *,
+        text: str,
+        user: discord.abc.User,
+        source: str,
+        set_status: Callable[[str], Awaitable[None]],
+        send_extra: Callable[[str], Awaitable[None]],
+        channel: discord.abc.Messageable | None = None,
+        pi_session_id: str | None = None,
+        append_system_prompt: bool = True,
+        persist: bool = False,
+        workspace: Path | None = None,
+        project: ProjectEntry | None = None,
+        project_id: str | None = None,
+        proc_slot: AgentProcSlot | None = None,
+        outbound_dir: Path | None = None,
+    ) -> None:
+        if not self.settings.pi_enabled:
+            await set_status("**pi** is disabled in config (`pi.enabled`).")
+            return
+        task = text.strip()
+        if not task:
+            await set_status("Provide a non-empty prompt / task.")
+            return
+
+        if workspace is None or project_id is None:
+            try:
+                workspace, project_id, project = self._resolve_workspace(task)
+            except FileNotFoundError as e:
+                await set_status(str(e))
+                return
+
+        assert workspace is not None and project_id is not None
+        # pi tools run on lu-zero; prefer configured pi workspace for host ops.
+        pi_workspace = self.settings.pi_workspace
+        if not pi_workspace.is_dir():
+            pi_workspace = workspace
+
+        logger.info(
+            "/pi source=%s user=%s project=%s persist=%s session=%s text_len=%s",
+            source,
+            user.id,
+            project_id,
+            persist,
+            pi_session_id or "-",
+            len(task),
         )
+        bound = f" · `{project_id}`" if project_id != "none" else ""
+        cat_host = project.host if project is not None else self.settings.local_host
+        mode = "pi_pers" if persist or pi_session_id else "pi"
+        model = self.settings.pi_model
+        headline = (
+            f"**Maestro /{mode}** · `{cat_host}`{bound} · pi `{model}`"
+            f" (runner `{self.settings.local_host}`)"
+        )
+        beat = StatusHeartbeat(
+            set_status,
+            headline=headline,
+            detail="Starting",
+            interval_seconds=_HEARTBEAT_INTERVAL,
+            channel=channel,
+        )
+        await beat.start()
+
+        template = self.settings.prompts_dir / (
+            self.settings.pi_prompt_name or _PI_PROMPT
+        )
+        rendered_prompt: Path | None = None
+        result = None
+        try:
+            if not template.is_file():
+                await beat.stop()
+                await set_status(f"Pi prompt template missing: `{template}`")
+                return
+
+            project_path = str(project.path) if project is not None else str(pi_workspace)
+            if append_system_prompt:
+                rendered_prompt = write_rendered_prompt(
+                    template,
+                    host_name=cat_host,
+                    maestro_host=self.settings.local_host,
+                    workspace=str(pi_workspace),
+                    project_id=project_id,
+                    project_path=project_path,
+                    ssh_alias=(
+                        project.ssh_alias
+                        if project is not None
+                        else self.settings.local_host
+                    ),
+                    is_remote=(
+                        "false"
+                        if project is None
+                        or project.is_local_to(self.settings.local_host)
+                        else "true"
+                    ),
+                )
+                prompt_for_pi = rendered_prompt
+            else:
+                prompt_for_pi = template
+
+            beat.update_detail(f"Running pi ({model})")
+
+            async def on_progress(msg: str) -> None:
+                beat.update_detail(msg)
+
+            try:
+                result = await call_pi_agent(
+                    repo_root=self.settings.repo_root,
+                    state_dir=self.settings.state_dir,
+                    workspace=pi_workspace,
+                    prompt_path=prompt_for_pi,
+                    user_request=task,
+                    session_context=self._ca_session_context(
+                        user=user,
+                        source=source,
+                        project=project,
+                        persist=persist or bool(pi_session_id),
+                        outbound_dir=outbound_dir,
+                    ),
+                    bin_path=self.settings.pi_bin,
+                    ollama_base_url=self.settings.ollama_base_url,
+                    tunnel_script=self.settings.ollama_tunnel_script,
+                    provider=self.settings.pi_provider,
+                    model=model,
+                    api_key=self.settings.pi_api_key,
+                    timeout_seconds=self.settings.pi_timeout,
+                    pi_session_id=pi_session_id,
+                    append_system_prompt=append_system_prompt,
+                    proc_slot=proc_slot,
+                    on_progress=on_progress,
+                )
+            except AgentCancelled as e:
+                await beat.stop()
+                await set_status(
+                    f"**Stopped** · this thread only · ready for a new prompt.\n`{e}`"
+                )
+                if persist or pi_session_id:
+                    raise
+                return
+            except TimeoutError as e:
+                await beat.stop()
+                await set_status(f"**Timed out**\n{e}")
+                if persist or pi_session_id:
+                    raise
+                return
+            except Exception as e:
+                logger.exception("/pi failed source=%s", source)
+                await beat.stop()
+                await set_status(f"**Error**\n{type(e).__name__}: {e}")
+                if persist or pi_session_id:
+                    raise
+                return
+        finally:
+            await beat.stop()
+            if rendered_prompt is not None:
+                try:
+                    rendered_prompt.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        if result is None:
+            return
+
+        header = (
+            f"**Maestro /{mode}** · `{self.settings.local_host}` · `{project_id}` · "
+            f"pi `{result.model}` · run `{result.session_id}` · exit {result.exit_code}\n\n"
+        )
+        body = header + result.discord_text(secret_literals=self._secret_literals())
+        parts = chunk_discord(body)
+        await set_status(parts[0])
+        for part in parts[1:]:
+            await send_extra(part[:_DISCORD_MSG_MAX])
+        if channel is not None and outbound_dir is not None:
+            await self._send_outbound_files(
+                channel,
+                outbound_dir=outbound_dir,
+                agent_text=result.stdout or "",
+            )
+        logger.info(
+            "/pi done source=%s project=%s ok=%s run=%s tools=%s",
+            source,
+            project_id,
+            result.ok,
+            result.session_id,
+            result.tools_used,
+        )
+
+    async def _save_slash_attachment(
+        self,
+        attachment: discord.Attachment,
+        *,
+        dest: Path,
+    ) -> tuple[SavedAttachment | None, str | None]:
+        """Save one slash Attachment into dest. Returns (saved, error)."""
+        dest.mkdir(parents=True, exist_ok=True)
+        name = (attachment.filename or "attachment.bin").replace("/", "_")
+        path = dest / name
+        try:
+            await attachment.save(path)
+        except Exception as e:
+            return None, f"{name}: {type(e).__name__}: {e}"
+        ct = (attachment.content_type or "").strip() or "application/octet-stream"
+        suffix = path.suffix.casefold()
+        kind = "image" if ct.startswith("image/") or suffix in {
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+        } else "document"
+        return (
+            SavedAttachment(
+                path=path.resolve(),
+                original_filename=attachment.filename or name,
+                content_type=ct,
+                size=int(attachment.size or path.stat().st_size),
+                kind=kind,
+            ),
+            None,
+        )
+
+    async def _run_pi_slash(
+        self,
+        interaction: discord.Interaction,
+        *,
+        text: str,
+        attachment: discord.Attachment | None = None,
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        if not text.strip() and attachment is None:
+            await interaction.response.send_message(
+                "Provide a **text** argument (and optional attachment).",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.response.defer(ephemeral=False, thinking=True)
+        except discord.HTTPException as e:
+            if is_unknown_interaction_error(e):
+                logger.warning("/pi defer failed (unknown interaction): %s", e)
+                return
+            raise
+
+        run_id = interaction.id
+        slot = AgentProcSlot()
+        self._oneshot_slots[run_id] = slot
+        stop_view = StopCaView(self, run_id, kind="oneshot")
+        keep_stop = True
+        fallback_msg: discord.Message | None = None
+        task = text.strip() or "Review the attached file(s)."
+        out_dir = oneshot_outbound_dir(self.settings.state_dir, interaction.id)
+
+        if attachment is not None:
+            dest = oneshot_attachments_dir(self.settings.state_dir, interaction.id)
+            saved, err = await self._save_slash_attachment(attachment, dest=dest)
+            if err:
+                await self._edit_interaction(
+                    interaction, f"**Attachment** · {err}"
+                )
+            elif saved is not None:
+                task = merge_text_with_attachments(task, [saved])
+
+        async def set_status(content: str) -> None:
+            nonlocal fallback_msg
+            view = (
+                stop_view
+                if keep_stop and not stop_view.is_finished()
+                else None
+            )
+            fallback_msg = await self._edit_interaction(
+                interaction,
+                content,
+                channel=interaction.channel,
+                view=view,
+                fallback_msg=fallback_msg,
+            )
+
+        async def send_extra(content: str) -> None:
+            chunk = content[:_DISCORD_MSG_MAX]
+            try:
+                await interaction.followup.send(chunk)
+                return
+            except discord.HTTPException as e:
+                logger.warning("pi followup chunk failed: %s", e)
+            ch = interaction.channel
+            if ch is None:
+                return
+            try:
+                await ch.send(chunk)
+            except discord.HTTPException as e:
+                logger.warning("pi channel chunk failed: %s", e)
+
+        try:
+            await self._run_pi_core(
+                text=task,
+                user=interaction.user,
+                source="slash-pi",
+                set_status=set_status,
+                send_extra=send_extra,
+                channel=interaction.channel,
+                proc_slot=slot,
+                outbound_dir=out_dir,
+            )
+        finally:
+            keep_stop = False
+            stop_view.stop()
+            try:
+                await interaction.edit_original_response(view=None)
+            except discord.HTTPException:
+                pass
+            if fallback_msg is not None:
+                try:
+                    await fallback_msg.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            if self._oneshot_slots.get(run_id) is slot:
+                self._oneshot_slots.pop(run_id, None)
+
+    async def _run_pi_pers_slash(
+        self,
+        interaction: discord.Interaction,
+        *,
+        text: str,
+        attachment: discord.Attachment | None = None,
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        if not text.strip() and attachment is None:
+            await interaction.response.send_message(
+                "Provide a **text** argument for the first pi persist turn.",
+                ephemeral=True,
+            )
+            return
+        guild_id = interaction.guild.id if interaction.guild else None
+        if not self.settings.is_listen_guild(guild_id):
+            await interaction.response.send_message(
+                "Use `/pi_pers` in a Maestro guild channel (not DM).",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.response.defer(ephemeral=False, thinking=True)
+        except discord.HTTPException as e:
+            if is_unknown_interaction_error(e):
+                logger.warning("/pi_pers defer failed: %s", e)
+                return
+            raise
+
+        task = text.strip() or "Review the attached file(s)."
+        # Enrich text with slash attachment before opening the thread (first turn).
+        pre_attach_note: str | None = None
+        pending_attach: SavedAttachment | None = None
+        if attachment is not None:
+            # Temp dir until thread id exists; moved note uses thread dir after create.
+            staging = oneshot_attachments_dir(self.settings.state_dir, interaction.id)
+            saved, err = await self._save_slash_attachment(attachment, dest=staging)
+            if err:
+                pre_attach_note = f"**Attachment** · {err}"
+            elif saved is not None:
+                pending_attach = saved
+                task = merge_text_with_attachments(task, [saved])
+
+        await self._edit_interaction(interaction, "Creating pi session + Discord thread…")
+        try:
+            notify = await interaction.original_response()
+            thread = await self._start_persist_session(
+                user=interaction.user,
+                text=task,
+                notify_message=notify,
+                source="slash-pi-pers",
+                guild_id=guild_id,
+                agent="pi",
+            )
+            if pre_attach_note and isinstance(thread, discord.Thread):
+                await thread.send(pre_attach_note)
+            if pending_attach is not None and isinstance(thread, discord.Thread):
+                # Copy into thread attachments dir for TTL/cleanup alignment.
+                dest = thread_attachments_dir(self.settings.state_dir, thread.id)
+                dest.mkdir(parents=True, exist_ok=True)
+                target = dest / pending_attach.path.name
+                if pending_attach.path.resolve() != target.resolve():
+                    try:
+                        import shutil
+
+                        shutil.copy2(pending_attach.path, target)
+                    except OSError as e:
+                        logger.warning("pi_pers attach copy failed: %s", e)
+        except Exception as e:
+            logger.exception("pi_pers failed")
+            await self._edit_interaction(
+                interaction, f"**pi_pers failed**\n{type(e).__name__}: {e}"
+            )
 
     async def _run_ca_persist_slash(
         self, interaction: discord.Interaction, *, text: str
@@ -932,6 +1467,80 @@ class MaestroBot(discord.Client):
             )
         return channel
 
+    def _guild_id_from_channel(
+        self, channel: discord.abc.Messageable | None
+    ) -> int | None:
+        guild = getattr(channel, "guild", None)
+        gid = getattr(guild, "id", None) if guild is not None else None
+        return int(gid) if gid else None
+
+    async def _maybe_alert_token_exhausted(
+        self,
+        result: CursorAgentResult,
+        *,
+        guild_id: int | None = None,
+        target_channel: discord.abc.Messageable | None = None,
+        simulate: bool = False,
+        bypass_cooldown: bool = False,
+    ) -> bool:
+        """If cursor-agent looks out of tokens, ping Luipy on the home channel.
+
+        ``target_channel`` overrides home (used for in-thread simulations).
+        Returns True when a Discord alert was sent.
+        """
+        decision = classify_token_exhaustion(result)
+        if not decision.exhausted and not simulate:
+            return False
+        if not simulate and not bypass_cooldown and not self._token_alert_cooldown.allow():
+            logger.info(
+                "token alert suppressed (cooldown) reason=%s exit=%s",
+                decision.reason,
+                result.exit_code,
+            )
+            return False
+
+        account = await fetch_cursor_account(self.settings.cursor_agent_bin)
+        text = format_token_alert_message(
+            account=account,
+            exit_code=result.exit_code,
+            host=self.settings.local_host,
+            simulate=simulate,
+        )
+
+        dest: discord.abc.Messageable | None = target_channel
+        if dest is None:
+            try:
+                dest = await self._get_thread_home_channel(guild_id)
+            except RuntimeError as e:
+                logger.warning("token alert: no home channel: %s", e)
+                # Fall back to first configured home.
+                homes = self.settings.homes
+                if homes:
+                    try:
+                        dest = await self._get_thread_home_channel(homes[0].guild_id)
+                    except RuntimeError:
+                        dest = None
+        if dest is None:
+            logger.error("token alert: could not resolve Discord destination")
+            return False
+
+        try:
+            await dest.send(text[:_DISCORD_MSG_MAX])
+        except discord.HTTPException as e:
+            logger.warning("token alert send failed: %s", e)
+            return False
+
+        if not simulate:
+            self._token_alert_cooldown.mark_sent()
+        logger.warning(
+            "token alert sent simulate=%s account=%s exit=%s reason=%s",
+            simulate,
+            account,
+            result.exit_code,
+            decision.reason or "simulate",
+        )
+        return True
+
     async def _start_persist_session(
         self,
         *,
@@ -941,7 +1550,13 @@ class MaestroBot(discord.Client):
         source: str,
         source_message: discord.Message | None = None,
         guild_id: int | None = None,
+        agent: str = "cursor",
     ) -> discord.Thread:
+        agent_kind = (agent or "cursor").strip().casefold()
+        if agent_kind not in {"cursor", "pi"}:
+            agent_kind = "cursor"
+        is_pi = agent_kind == "pi"
+
         async def _notify(content: str) -> None:
             if notify_message is None:
                 return
@@ -963,10 +1578,19 @@ class MaestroBot(discord.Client):
         try:
             home = await self._get_thread_home_channel(guild_id)
         except RuntimeError as e:
-            await _notify(f"**ca_persist failed**\n{e}")
+            label = "pi_pers" if is_pi else "ca_persist"
+            await _notify(f"**{label} failed**\n{e}")
             raise
 
-        chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
+        if is_pi:
+            chat_id = new_pi_session_id()
+            cmd_label = "pi_pers"
+            agent_label = "pi"
+        else:
+            chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
+            cmd_label = "ca_persist"
+            agent_label = "Cursor"
+
         catalog_host = project.host if project is not None else self.settings.local_host
         name = _thread_name(
             project_id, catalog_host, cursor_chat_id=chat_id, text=text
@@ -983,11 +1607,11 @@ class MaestroBot(discord.Client):
         else:
             try:
                 anchor_message = await home.send(
-                    f"**Maestro /ca_persist** · opening for {user.mention}…"
+                    f"**Maestro /{cmd_label}** · opening for {user.mention}…"
                 )
             except discord.HTTPException as e:
                 await _notify(
-                    f"**ca_persist failed**\nCannot post in thread home "
+                    f"**{cmd_label} failed**\nCannot post in thread home "
                     f"<#{home.id}>: {type(e).__name__}: {e}"
                 )
                 raise
@@ -996,10 +1620,10 @@ class MaestroBot(discord.Client):
             thread = await anchor_message.create_thread(
                 name=name,
                 auto_archive_duration=1440,
-                reason="Maestro ca_persist session",
+                reason=f"Maestro {cmd_label} session",
             )
         except discord.HTTPException as e:
-            err = f"**ca_persist failed**\n{type(e).__name__}: {e}"
+            err = f"**{cmd_label} failed**\n{type(e).__name__}: {e}"
             try:
                 await anchor_message.edit(content=err)
             except discord.HTTPException:
@@ -1025,10 +1649,15 @@ class MaestroBot(discord.Client):
                 except discord.HTTPException:
                     pass
 
+        ws_path = (
+            str(self.settings.pi_workspace)
+            if is_pi and self.settings.pi_workspace.is_dir()
+            else str(workspace)
+        )
         rec = SessionRecord(
             thread_id=thread.id,
             cursor_chat_id=chat_id,
-            workspace=str(workspace),
+            workspace=ws_path,
             project_id=project_id,
             host=catalog_host,
             owner_id=user.id,
@@ -1038,6 +1667,7 @@ class MaestroBot(discord.Client):
             created_at=datetime.now(timezone.utc).isoformat(),
             thread_name=name,
             mentioned_issue_ids=extract_issue_ids(first_text) or None,
+            agent=agent_kind,
         )
         self.sessions.upsert(rec)
 
@@ -1045,10 +1675,15 @@ class MaestroBot(discord.Client):
         if project is not None and not project.is_local_to(self.settings.local_host):
             remote_note = f" · remote `ssh {project.ssh_alias}`"
 
+        resume_note = (
+            "Messages in the thread continue **pi** (`--session-id`)."
+            if is_pi
+            else "Messages in the thread continue Cursor (`--resume`)."
+        )
         home_body = (
-            f"**Maestro /ca_persist** · `{project_id}` · `{catalog_host}`{remote_note}\n"
-            f"Thread: {thread.mention} · session bound (agent on `{self.settings.local_host}`).\n"
-            f"Messages in the thread continue Cursor (`--resume`). "
+            f"**Maestro /{cmd_label}** · `{project_id}` · `{catalog_host}`{remote_note}\n"
+            f"Thread: {thread.mention} · session bound ({agent_label} on `{self.settings.local_host}`).\n"
+            f"{resume_note} "
             f"`/stop_ca` stops **this** thread's run. "
             f"Use `/thread_end` **inside** the thread to destroy it."
         )
@@ -1064,16 +1699,17 @@ class MaestroBot(discord.Client):
             )
 
         await thread.send(
-            f"Persistent session ready · project `{project_id}` · catalog host `{catalog_host}`.\n"
+            f"Persistent session ready · project `{project_id}` · catalog host `{catalog_host}` · agent `{agent_kind}`.\n"
             f"Send messages here to continue. `/stop_ca` stops the current run · "
             f"`/thread_end` destroys this thread."
         )
         await self._post_original_msg(thread, text.strip())
         chat_log.info(
-            "persist started thread=%s project=%s chat=%s source=%s home=%s",
+            "persist started thread=%s project=%s chat=%s agent=%s source=%s home=%s",
             thread.id,
             project_id,
             chat_id,
+            agent_kind,
             source,
             home.id,
         )
@@ -1138,6 +1774,7 @@ class MaestroBot(discord.Client):
         workspace = Path(rec.workspace)
         project = self.catalog.get(rec.project_id)
         user = self.get_user(rec.owner_id) or await self.fetch_user(rec.owner_id)
+        is_pi = (rec.agent or "cursor").casefold() == "pi"
 
         if not hasattr(self, "_rich_done"):
             self._rich_done = set()
@@ -1145,25 +1782,75 @@ class MaestroBot(discord.Client):
 
         out_dir = thread_outbound_dir(self.settings.state_dir, thread_id)
         try:
-            await self._run_ca_core(
-                text=text,
-                user=user,
-                source="thread-resume",
-                set_status=set_status,
-                send_extra=send_extra,
-                channel=channel,
-                resume_chat_id=rec.cursor_chat_id,
-                inject_prompt_template=inject,
-                persist=True,
-                workspace=workspace,
-                project=project,
-                project_id=rec.project_id,
-                proc_slot=slot,
-                outbound_dir=out_dir,
-            )
+            if is_pi:
+                await self._run_pi_core(
+                    text=text,
+                    user=user,
+                    source="thread-resume-pi",
+                    set_status=set_status,
+                    send_extra=send_extra,
+                    channel=channel,
+                    pi_session_id=rec.cursor_chat_id,
+                    append_system_prompt=inject,
+                    persist=True,
+                    workspace=workspace,
+                    project=project,
+                    project_id=rec.project_id,
+                    proc_slot=slot,
+                    outbound_dir=out_dir,
+                )
+            else:
+                await self._run_ca_core(
+                    text=text,
+                    user=user,
+                    source="thread-resume",
+                    set_status=set_status,
+                    send_extra=send_extra,
+                    channel=channel,
+                    resume_chat_id=rec.cursor_chat_id,
+                    inject_prompt_template=inject,
+                    persist=True,
+                    workspace=workspace,
+                    project=project,
+                    project_id=rec.project_id,
+                    proc_slot=slot,
+                    outbound_dir=out_dir,
+                )
             self._rich_done.add(thread_id)
         except AgentCancelled:
-            logger.info("persist resume stopped thread=%s", thread_id)
+            logger.info("persist resume stopped thread=%s agent=%s", thread_id, rec.agent)
+        except TimeoutError as e:
+            # Hard kill of agent must not drain the next busy prompt.
+            _was_busy, dropped = await self.thread_queues.drop_pending(thread_id)
+            logger.warning(
+                "persist resume timed out thread=%s agent=%s dropped=%s: %s",
+                thread_id,
+                rec.agent,
+                dropped,
+                e,
+            )
+            view = ResumeFailView(self, thread_id)
+            view._last_text = text  # type: ignore[attr-defined]
+            if dropped:
+                queue_note = (
+                    f"Cleared pending queue ×{dropped} — will **not** auto-run "
+                    "the next busy."
+                )
+            else:
+                queue_note = "No pending queue — will **not** auto-continue."
+            agent_name = "pi" if is_pi else "cursor-agent"
+            try:
+                await channel.send(
+                    f"**Timed out** · {agent_name} stopped after the configured limit.\n"
+                    f"`{e}`\n"
+                    f"{queue_note}\n"
+                    "Choose an option:",
+                    view=view,
+                )
+            except discord.HTTPException:
+                logger.warning(
+                    "could not send timeout fail view thread=%s", thread_id
+                )
         except Exception as e:
             view = ResumeFailView(self, thread_id)
             view._last_text = text  # type: ignore[attr-defined]
@@ -1189,15 +1876,19 @@ class MaestroBot(discord.Client):
         rec = self.sessions.get_active(thread_id)
         if rec is None:
             return False
+        is_pi = (rec.agent or "cursor").casefold() == "pi"
         try:
-            chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
+            if is_pi:
+                chat_id = new_pi_session_id()
+            else:
+                chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
         except Exception:
             logger.exception("rebind create-chat failed")
             return False
         self.sessions.update_chat_id(thread_id, chat_id)
         if hasattr(self, "_rich_done"):
             self._rich_done.discard(thread_id)
-        # Keep Discord title stamp aligned with the new Cursor chat id.
+        # Keep Discord title stamp aligned with the new session id.
         old_label = ""
         if rec.thread_name and " · " in rec.thread_name:
             old_label = rec.thread_name.split(" · ", 1)[0].strip()
@@ -1219,7 +1910,10 @@ class MaestroBot(discord.Client):
                 channel = None
         if isinstance(channel, discord.Thread):
             try:
-                await channel.edit(name=name, reason="Maestro rebind Cursor chat stamp")
+                await channel.edit(
+                    name=name,
+                    reason="Maestro rebind agent session stamp",
+                )
             except discord.HTTPException:
                 logger.warning("could not rename thread after rebind thread=%s", thread_id)
         return True
@@ -1279,6 +1973,11 @@ class MaestroBot(discord.Client):
                 resume_chat_id=rec.cursor_chat_id,
                 inject_prompt_template=False,
             )
+            parent = self.get_channel(rec.parent_channel_id)
+            await self._maybe_alert_token_exhausted(
+                result,
+                guild_id=self._guild_id_from_channel(parent) if parent else None,
+            )
             body = result.discord_text(secret_literals=self._secret_literals()).strip()
             if body:
                 return body[:1800]
@@ -1327,7 +2026,7 @@ class MaestroBot(discord.Client):
         cfg = self._redmine_config()
         if not cfg.configured:
             return ""
-        targets = self._close_note_issue_ids(rec)
+        targets = self._close_note_issue_ids(rec, session_summary=summary)
         if not targets:
             return ""
         results = await post_session_close_notes(
@@ -1415,11 +2114,28 @@ class MaestroBot(discord.Client):
             except discord.HTTPException:
                 pass
 
+    async def stop_oneshot_run(self, run_id: int) -> str:
+        """Stop one in-flight home-channel `/ca` (slash or NL) by run id."""
+        slot = self._oneshot_slots.get(run_id)
+        if slot is None:
+            return (
+                "**Idle** · no in-flight one-shot `/ca` for this status "
+                "(persist threads use `/stop_ca` / their own Stop)."
+            )
+        killed = slot.request_cancel()
+        if not killed and slot.cancelled:
+            killed = True
+        logger.info("stop_oneshot run_id=%s killed=%s", run_id, killed)
+        if killed:
+            return "**Stopped** · one-shot `/ca` · killed in-flight run."
+        return "**Stopped** · one-shot `/ca` · cancel requested (starting or already done)."
+
     async def stop_persist_run(self, thread_id: int) -> str:
         """Stop the in-flight resume for one persist thread only.
 
         Clears that thread's pending queue. Does not touch other threads or
-        root-channel one-shot `/ca`. Keeps the Discord thread and Cursor chat.
+        root-channel one-shot `/ca` (those use the Stop button on their status).
+        Keeps the Discord thread and Cursor chat.
         """
         rec = self.sessions.get_active(thread_id)
         if rec is None:
@@ -1513,11 +2229,15 @@ class MaestroBot(discord.Client):
         if not self._is_allowed(message.author.id):
             return
 
-        # Persist thread follow-ups (no @mention required)
+        # Persist thread follow-ups: leading @Maestro required (human chat otherwise)
         if isinstance(message.channel, discord.Thread):
             rec = self.sessions.get_active(message.channel.id)
             if rec is not None:
-                text = (message.content or "").strip()
+                me = self.user
+                raw = message.content or ""
+                if me is None or not starts_with_bot_mention(raw, me.id):
+                    return
+                text = strip_bot_mention(raw, me.id)
                 files = list_allowed_attachments(message)
                 if not text and not files:
                     return
@@ -1605,7 +2325,7 @@ class MaestroBot(discord.Client):
         )
         await route_beat.start()
         try:
-            outcome = await run_nl_router_cursor(
+            route_run = await run_nl_router_cursor(
                 bin_path=self.settings.cursor_agent_bin,
                 workspace=self.settings.repo_root,
                 prompts_dir=self.settings.prompts_dir,
@@ -1614,6 +2334,12 @@ class MaestroBot(discord.Client):
                 via=via,
                 timeout_seconds=self.settings.nl_router_timeout,
             )
+            outcome = route_run.outcome
+            if route_run.agent_result is not None:
+                await self._maybe_alert_token_exhausted(
+                    route_run.agent_result,
+                    guild_id=message.guild.id if message.guild else None,
+                )
         except TimeoutError as e:
             logger.warning("nl router timeout: %s", e)
             outcome = fallback_ca(user_text)
@@ -1758,8 +2484,23 @@ class MaestroBot(discord.Client):
                     except discord.HTTPException:
                         pass
 
+            run_id = message.id
+            slot = AgentProcSlot()
+            self._oneshot_slots[run_id] = slot
+            stop_view = StopCaView(self, run_id, kind="oneshot")
+            keep_stop = True
+            status_ref = status_message
+
             async def set_status(content: str) -> None:
-                await _nl_edit_or_reply(message, status_message, content)
+                nonlocal status_ref
+                view = (
+                    stop_view
+                    if keep_stop and not stop_view.is_finished()
+                    else None
+                )
+                status_ref = await _nl_edit_or_reply(
+                    message, status_ref, content, view=view
+                )
 
             async def send_extra(content: str) -> None:
                 try:
@@ -1767,17 +2508,29 @@ class MaestroBot(discord.Client):
                 except discord.HTTPException as e:
                     logger.warning("nl ca extra send failed: %s", e)
 
-            await self._run_ca_core(
-                text=text,
-                user=message.author,
-                source="nl",
-                set_status=set_status,
-                send_extra=send_extra,
-                channel=message.channel,
-                outbound_dir=oneshot_outbound_dir(
-                    self.settings.state_dir, message.id
-                ),
-            )
+            try:
+                await self._run_ca_core(
+                    text=text,
+                    user=message.author,
+                    source="nl",
+                    set_status=set_status,
+                    send_extra=send_extra,
+                    channel=message.channel,
+                    proc_slot=slot,
+                    outbound_dir=oneshot_outbound_dir(
+                        self.settings.state_dir, message.id
+                    ),
+                )
+            finally:
+                keep_stop = False
+                stop_view.stop()
+                if status_ref is not None:
+                    try:
+                        await status_ref.edit(view=None)
+                    except discord.HTTPException:
+                        pass
+                if self._oneshot_slots.get(run_id) is slot:
+                    self._oneshot_slots.pop(run_id, None)
             return
 
         await _nl_edit_or_reply(

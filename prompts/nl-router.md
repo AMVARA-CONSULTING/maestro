@@ -23,6 +23,10 @@ Schema:
 - `ca_persist` — args `{"text":"<non-empty first task>"}` — persistent Discord thread + Cursor `--resume` session
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)
 
+## Never route (slash-only)
+
+Do **not** invent or return `pi`, `pi_pers`, or any Ollama/pi command. Those exist only as Discord slash commands and must be started manually. If the operator asks about pi/gemma/Ollama in NL, route to `ca` or `ca_persist` with their text (or `help`) — never claim to invoke `/pi`.
+
 ## Routing rules
 
 1. Prefer `ping`, `help`, or `list_projects` when the user clearly wants only that.

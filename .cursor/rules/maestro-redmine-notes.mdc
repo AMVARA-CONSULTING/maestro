@@ -10,27 +10,32 @@ alwaysApply: true
 - Optional per-project field: `redmine_doc_issue_id` in `catalog/hosts/<host>.json`.
 - Hub tickets: `maestro` → `#8066`, `opencloud` → `#7530`, `km0-web` → `#7529`, `km0-mail` → `#7605`.
 - KM0 fallback when unsure / no per-project ticket: **`#7594`** (family: `km0-web`, `km0-mail`, `km0-auth`, `opencloud`, `sunday-updates`).
-- Global orphan sink (project `none` / no primary work ticket): **`#8077`** Maestro Lost & Found (`REDMINE_DEFAULT_ISSUE_ID`).
+- **Maestro product** (bot, skills, rules, `redmine-notes`) → always **`#8066`**, even if the Discord session is bound to another project. Never send those to L&F.
+- Close-note fallbacks after hub/mention: project `none` or Maestro-product session → **`#8066`**; true orphans → **`#8077`** (`REDMINE_DEFAULT_ISSUE_ID`).
 - `/list_projects` shows `RM#…` when set.
 - Persist context injects the doc ticket (or KM0 fallback) when the project is bound.
 
 ## Session behavior
 
-- Mid-session: when material work targets one clear ticket, post **one** MaestroBot note to that ticket (or the catalog hub for project-level docs).
+- **Default:** one note when material work ends (or the automatic `/thread_end` close note). Not a continuous WIP diary.
+- Mid-session: only if Luipy asks, or a durable partial result must land now → **one** note to that ticket (or catalog hub for project docs; Maestro product → `#8066`).
+- Do not post empty status journals (“still looking”, “WIP”) with no useful result.
 - On `/thread_end`, runtime posts **exactly one** close note:
   1. catalog hub (or KM0 `#7594`)
   2. else one primary operator-mentioned work ticket
-  3. else **`#8077`**
+  3. else Maestro `#8066` for `none` / Maestro-product sessions
+  4. else **`#8077`**
 - Exception: `/thread_end clean:True` skips the Redmine close note (Discord summary + delete still run).
 - Never fan-out close notes to every `#issue` cited in the thread.
 - Agents do not duplicate the automatic close note unless Luipy asks.
+- Notes: facts + result + log excerpts in text when useful. No screenshots/attachments by default. No estimation/due date via notes skill.
 
 ## Note rules
 
 1. Read skill `.cursor/skills/redmine-notes/SKILL.md`.
 2. Auth via `/root/bots/maestro/.env` (`REDMINE_*`). Never post secrets to Discord.
 3. Body: **English ASD-STE100 only** (never mix Spanish/Catalan; paraphrase Discord/operator text). **Textile only** (never Markdown: no `**bold**`, no `[text](url)`, no `#` headings, no fenced code).
-4. Wrap in `{{collapse(Title · Project · cursor-stamp)}}`.
+4. Wrap in `{{collapse(Title · Project · cursor-stamp)}}` (mandatory; do not break collapse).
 5. The third title field is the **first 8 hex chars** of the Cursor chat UUID (`cursor_chat_id`), **not** the Redmine issue number and **not** the Discord thread `HHMM`.
 
 Ultron is the API behavior reference. Do not copy Ultron secrets.

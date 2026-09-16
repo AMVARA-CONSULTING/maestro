@@ -1,6 +1,7 @@
 # Secrets and local runtime
 .env
 .venv/
+node_modules/
 data/
 __pycache__/
 *.pyc

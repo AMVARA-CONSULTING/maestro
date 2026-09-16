@@ -33,6 +33,8 @@ class SessionRecord:
     thread_name: str = ""
     #: Redmine issue ids mentioned during the session (for MaestroBot notes).
     mentioned_issue_ids: list[int] | None = None
+    #: Agent backend for this thread: ``cursor`` (/ca_persist) or ``pi`` (/pi_pers).
+    agent: str = "cursor"
 
     @classmethod
     def from_dict(cls, raw: dict) -> SessionRecord:
@@ -46,6 +48,9 @@ class SessionRecord:
                     continue
                 if n > 0 and n not in mentioned:
                     mentioned.append(n)
+        agent_raw = str(raw.get("agent") or "cursor").strip().casefold()
+        if agent_raw not in {"cursor", "pi"}:
+            agent_raw = "cursor"
         return cls(
             thread_id=int(raw["thread_id"]),
             cursor_chat_id=str(raw["cursor_chat_id"]),
@@ -60,6 +65,7 @@ class SessionRecord:
             closed_at=raw.get("closed_at"),
             thread_name=str(raw.get("thread_name") or ""),
             mentioned_issue_ids=mentioned or None,
+            agent=agent_raw,
         )
 
 

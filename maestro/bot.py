@@ -41,6 +41,7 @@ from maestro.cursor_agent import (
 from maestro.cursor_models import (
     CURSOR_MODEL_AUTO,
     CURSOR_MODEL_WHITELIST,
+    discord_cursor_model_choices,
     resolve_cursor_model,
 )
 from maestro.discord_interaction_errors import is_unknown_interaction_error
@@ -558,25 +559,30 @@ class MaestroBot(discord.Client):
             text="First prompt / task for the persisted session",
             model="Optional cursor-agent model (whitelist; default Auto)",
         )
+        @app_commands.choices(model=discord_cursor_model_choices())
         async def ca_persist_cmd(
             interaction: discord.Interaction,
             text: str,
-            model: str | None = None,
+            model: app_commands.Choice[str] | None = None,
         ) -> None:
-            await bot._run_ca_persist_slash(interaction, text=text, model=model)
+            model_id = model.value if model is not None else None
+            await bot._run_ca_persist_slash(
+                interaction, text=text, model=model_id
+            )
 
         @self.tree.command(
             name="ca_model",
             description="Set cursor-agent model for this persist thread only",
         )
         @app_commands.describe(
-            model="Model id (whitelist). Use auto to return to Auto.",
+            model="Pick a whitelist model id (shown as name · value)",
         )
+        @app_commands.choices(model=discord_cursor_model_choices())
         async def ca_model_cmd(
             interaction: discord.Interaction,
-            model: str,
+            model: app_commands.Choice[str],
         ) -> None:
-            await bot._run_ca_model(interaction, model=model)
+            await bot._run_ca_model(interaction, model=model.value)
 
         @self.tree.command(
             name="pi",

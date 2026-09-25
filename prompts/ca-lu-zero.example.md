@@ -34,3 +34,4 @@ When `{is_remote}` is `true`, run commands via `ssh {ssh_alias} '…'` against `
 
 - **No secrets on Discord (absolute).**
 - Prefer the smallest change that satisfies the request.
+- After material Maestro shipping changes: patch-bump `__version__` when runtime changed, then **commit + push** (Luipy56 identity). Never leave a shipping dump on disk only. Tell the operator to `/restart_maestro` for runtime; never restart yourself. Rule: `.cursor/rules/maestro-version-bump.mdc`.

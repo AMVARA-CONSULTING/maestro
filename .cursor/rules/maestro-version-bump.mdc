@@ -1,15 +1,17 @@
 ---
-description: Patch-bump Maestro version on runtime changes; CONTEXT/docs exempt
+description: Patch-bump, commit, and push Maestro on shipping changes; CONTEXT/docs exempt from bump
 alwaysApply: true
 ---
 
-# Maestro: version bump (dumb patch)
+# Maestro: version bump + ship (dumb patch)
 
 Single source of truth: **`maestro/__init__.py`** `__version__`.
 
+Current line: continue the live Discord Watching series (today **0.5.x**). Never roll back to an older major/minor because git history looked lower.
+
 ## Bump when
 
-On changes to **runtime / shipping** surfaces, increment the patch (`0.1.0` → `0.1.1`) in the same turn:
+On changes to **runtime / shipping** surfaces, increment the patch (`0.5.1` → `0.5.2`) in the **same turn**:
 
 - `maestro/**/*.py`
 - `systemd/maestro.service`
@@ -26,10 +28,23 @@ On changes to **runtime / shipping** surfaces, increment the patch (`0.1.0` → 
 
 ## When the user explicitly asks
 
-- **Minor** (`0.1.x` → `0.2.0`) only if they ask for minor / batch release.
+- **Minor** (`0.5.x` → `0.6.0`) only if they ask for minor / batch release.
 - **Major** (`0.x.y` → `1.0.0`) only if they ask for major / 1.0.
 
 If they only say "bump version" without major/minor, treat it as **patch**.
+
+## Ship workflow (mandatory after material Maestro changes)
+
+When the turn changes Maestro itself (runtime **or** durable policy: rules/skills/prompts that should live in git), **do not leave the work on disk only**. In the same turn:
+
+1. **Dump / patch** — if runtime surfaces changed, bump `__version__` (patch) as above. Report the new `vX.Y.Z` to Luipy in the reply.
+2. **Commit** — stage the intentional files; commit as **`Luipy56 <yoelberjaga@gmail.com>`** (per-command identity; see `maestro-git-identity.mdc`). Concise message; include `Co-authored-by: Cursor <cursoragent@cursor.com>` when Cursor authored the change.
+3. **Push** — `git push origin` the current branch (usually `main`) so `origin` matches disk. Do not leave shipping commits local-only.
+4. **Restart hint** — if runtime code changed: `touch data/restart-pending` and tell Luipy to run **`/restart_maestro`**. Never restart the service yourself.
+
+Do **not** skip commit/push because the operator “will restart anyway”. Watching only shows what is loaded; git must still receive the patch.
+
+Exempt: inspection-only turns; operator explicitly says not to commit; secrets / `.env` / host-local config that must stay untracked.
 
 ## Discord presence
 
@@ -37,8 +52,10 @@ If they only say "bump version" without major/minor, treat it as **patch**.
 
 Presence only updates after the operator runs **`/restart_maestro`** (agents must not restart the service).
 
-## Checklist (when bumping)
+## Checklist (when shipping)
 
-- [ ] `maestro/__init__.py` `__version__` bumped
+- [ ] Runtime? → `maestro/__init__.py` `__version__` bumped (patch)
 - [ ] Watching activity still uses `f"v{__version__}"`
+- [ ] Commit with Luipy56 identity
+- [ ] Push to `origin`
 - [ ] Tell operator to `/restart_maestro` if runtime code changed

@@ -12,6 +12,7 @@ CURSOR_MODEL_AUTO = "auto"
 CURSOR_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
     (CURSOR_MODEL_AUTO, "auto - Auto (default)"),
     ("claude-opus-4-8-high", "claude-opus-4-8-high - Claude Opus 4.8 High"),
+    ("claude-opus-5-5-high", "claude-opus-5-5-high - Claude Opus 5.5 High"),
 )
 
 CURSOR_MODEL_WHITELIST: frozenset[str] = frozenset(mid for mid, _ in CURSOR_MODEL_CHOICES)

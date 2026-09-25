@@ -1,0 +1,44 @@
+---
+description: Discord-readable tables (no Markdown pipe tables)
+alwaysApply: true
+---
+
+# Maestro: Discord tables
+
+Discord does **not** render Markdown pipe tables (`| col |`). Those lines look ugly and hard to read, especially on mobile.
+
+## Never
+
+- Do **not** write GitHub-style Markdown tables in Discord replies.
+- Do **not** leave `| --- |` separator rows outside a code block.
+- Do **not** use wide tables (5+ columns) in chat; split or attach a file.
+
+## Prefer (in order)
+
+1. **Monospace code block** for real tabular data (2–4 columns). Pad with spaces so columns line up.
+2. **Bullet list** `**key** → value` for few rows or mobile-first summaries.
+3. **Short per-item blocks** when each row has many fields.
+4. **Outbound file** (`.csv` / `.txt` / `.md`) under the session outbound dir when the dataset is large.
+
+## Examples (Discord-safe)
+
+Code block:
+
+```
+Host       Rol              Acceso
+lu-zero    Maestro home     local
+lu-one     Minecraft live   ssh lu-one
+```
+
+List:
+
+- **lu-zero** → Maestro home (local)
+- **lu-one** → Minecraft live (`ssh lu-one`)
+
+## Runtime
+
+`sanitize_for_discord` rewrites unfenced pipe tables before they are posted. Short tables become a monospace code block. Long 2-column tables become a `**key** → value` list. Wide tables become short per-item blocks. Text already inside a code fence is left as-is.
+
+## Prompt alignment
+
+Keep `prompts/ca-lu-zero.md` and `prompts/pi-fleet-ops.md` consistent with this rule. Do not put a GitHub pipe table in those prompts.

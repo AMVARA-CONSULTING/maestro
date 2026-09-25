@@ -146,15 +146,111 @@ def cursor_session_stamp(
     return raw[:length].lower()
 
 
+_BAD_CLOSE_TOPICS = {
+    "session update",
+    "session updated",
+    "note",
+    "update",
+    "summary",
+    "none",
+    "wip",
+}
+_TITLE_TRAIL = {
+    "a",
+    "an",
+    "and",
+    "at",
+    "by",
+    "for",
+    "from",
+    "in",
+    "into",
+    "of",
+    "on",
+    "the",
+    "to",
+    "with",
+}
+_TITLE_LINE_RE = re.compile(r"(?i)^title\s*:\s*(.+?)\s*$")
+
+
+def collapse_project_label(project_id: str) -> str:
+    """Catalog id for a collapse title. Unbound ``none`` is Maestro product."""
+    project_s = " ".join((project_id or "").split())
+    if not project_s or project_s.casefold() == "none":
+        return "maestro"
+    return project_s
+
+
+def clean_close_topic(raw: str, *, max_words: int = 5) -> str:
+    """Short English topic. Rejects generic labels such as ``Session update``."""
+    text = re.sub(r"[*_`#]", "", raw or "")
+    text = " ".join(text.replace("·", " ").split()).strip(" .-:")
+    words = [w.strip(".,:;") for w in text.split() if w.strip(".,:;")]
+    if not words:
+        return ""
+    words = words[:max_words]
+    while len(words) > 2 and words[-1].casefold() in _TITLE_TRAIL:
+        words.pop()
+    text = " ".join(words)
+    if text.casefold() in _BAD_CLOSE_TOPICS:
+        return ""
+    if words[0].casefold() == "session" and len(words) > 1 and words[1].casefold() == "update":
+        return ""
+    if words[0].casefold() == "none":
+        return ""
+    return text
+
+
+def split_close_summary(summary: str) -> tuple[str, str]:
+    """Split an optional ``Title:`` line from the Discord close summary.
+
+    Returns ``(topic, body)``. Topic is two to five words when the model supplied one,
+    otherwise the first words of the first bullet. Body has no title line.
+    """
+    text = (summary or "").strip()
+    if not text:
+        return "", ""
+    lines = text.splitlines()
+    topic = ""
+    rest = lines
+    match = _TITLE_LINE_RE.match(lines[0].strip())
+    if match:
+        topic = clean_close_topic(match.group(1))
+        rest = lines[1:]
+        while rest and not rest[0].strip():
+            rest = rest[1:]
+    body = "\n".join(rest).strip()
+    if not topic:
+        topic = _topic_from_summary(body or text)
+    return topic, (body if match else text)
+
+
+def _topic_from_summary(text: str) -> str:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        stripped = re.sub(r"^(?:[-•*]|\d+\.)\s+", "", stripped)
+        topic = clean_close_topic(stripped)
+        if topic:
+            return topic
+    return "Close summary failed"
+
+
 def collapse_title(
     *,
     topic: str,
     project_id: str,
     cursor_chat_id: str,
 ) -> str:
-    """Build ``Topic · project · <cursor-stamp>`` for Redmine collapse headers."""
-    topic_s = " ".join((topic or "Note").split()) or "Note"
-    project_s = " ".join((project_id or "none").split()) or "none"
+    """Build ``Topic · project · <cursor-stamp>`` for Redmine collapse headers.
+
+    Topic is a short problem/fix phrase, never ``Session update``.
+    Project is the catalog id, or ``maestro`` when the session is unbound.
+    """
+    topic_s = clean_close_topic(topic) or _topic_from_summary(topic) or "Close summary failed"
+    project_s = collapse_project_label(project_id)
     stamp = cursor_session_stamp(cursor_chat_id)
     return f"{topic_s} · {project_s} · {stamp}"
 
@@ -302,11 +398,13 @@ def build_session_close_note(
     Title stamp carries the Cursor chat id; project id is in the collapse title.
     """
     _ = (issue_id, thread_name)  # signature kept for call-site compatibility
+    topic, summary_body = split_close_summary(discord_summary)
     title = collapse_title(
-        topic="Session update",
+        topic=topic,
         project_id=project_id,
         cursor_chat_id=cursor_chat_id,
     )
+    discord_summary = summary_body
     proj = (project_id or "none").strip() or "none"
     host_s = (host or "unknown").strip() or "unknown"
     summary = discord_summary_to_textile_safe(discord_summary)

@@ -22,6 +22,30 @@ class AgentCancelled(Exception):
     """Raised when the operator stops an in-flight cursor-agent run."""
 
 
+class SoftWallTimeout(TimeoutError):
+    """Agent killed after the soft wall; caller may inject a checkpoint resume.
+
+    Soft wall must not clear the persist thread queue. Hard wall (plain
+    TimeoutError after nudge budget) keeps the existing drop-queue behaviour.
+    """
+
+    def __init__(self, message: str, *, timeout_seconds: float) -> None:
+        super().__init__(message)
+        self.timeout_seconds = float(timeout_seconds)
+
+
+# Injected on soft wall for persist resumes (English, ASD-STE100-friendly).
+SOFT_WALL_CHECKPOINT_PROMPT = """Soft wall: this turn has been running for the configured soft limit and was paused by Maestro.
+
+Review what you already did and the current workspace state. Say clearly whether (1) the operator task was already finished, (2) you were still working productively, or (3) you were stuck, looping, or blocked.
+
+If finished, report the result only.
+If still working, apologize briefly for the interrupt, continue from the last safe point, and avoid repeating completed work.
+If stuck or in error, stop and report the failure with the smallest useful next step for the operator.
+
+Do not restart the whole task from scratch unless necessary."""
+
+
 @dataclass
 class AgentProcSlot:
     """Mutable handle so Discord can kill one thread's cursor-agent only."""
@@ -192,6 +216,7 @@ async def call_cursor_agent_session(
     resume_chat_id: str | None = None,
     inject_prompt_template: bool = True,
     proc_slot: AgentProcSlot | None = None,
+    soft_wall: bool = False,
 ) -> CursorAgentResult:
     if not user_request.strip():
         raise ValueError("user_request must not be empty")
@@ -303,10 +328,13 @@ async def call_cursor_agent_session(
                 await proc.communicate()
             except Exception:
                 pass
-            raise TimeoutError(
+            msg = (
                 f"cursor-agent timed out after {timeout_seconds}s "
                 f"(local {local_id}, chat {chat_label})"
-            ) from None
+            )
+            if soft_wall:
+                raise SoftWallTimeout(msg, timeout_seconds=timeout_seconds) from None
+            raise TimeoutError(msg) from None
         except asyncio.CancelledError:
             kill_agent_process(proc)
             try:

@@ -51,7 +51,7 @@ Ultron reference (behavior only): `amvara4:/root/Repos/ultron-redmine/ultron/red
 
 - **Default:** Redmine REST API (`/search.json`, `/issues/{id}.json`).
 - **Writes (notes/tickets):** always API as MaestroBot.
-- **Hard / exact text search** (journals, precise subject): read-only SQL on amvara3 `redmine_postgres` when API search is weak or slow. **SELECT only.** See `contexts/redmine/CONTEXT.md` → Lookup policy.
+- **Hard / exact text search** (journals, precise subject): read-only SQL on amvara3 `redmine7_postgres` when API search is weak or slow. **SELECT only.** See `contexts/redmine/CONTEXT.md` → Lookup policy.
 
 ## Catalog field
 
@@ -114,7 +114,7 @@ Do not spam. One clear note beats many fragments.
 
 Runtime close notes must match mid-session journals, but stay **short**:
 
-* Topic `Session update · <project> · <cursor-stamp>`
+* Topic: two to five English words for the problem or the fix, then ` · <project> · <cursor-stamp>`. Never `Session update`, `Note`, `WIP`, or `none`. Unbound project `none` is written as `maestro`.
 * Body = **2–5** Textile bullets of concrete outcomes (1–2 if little happened)
 * Do **not** force full `h3. What / Result / Evidence` scaffolding on close notes
 * No “closed the Discord session…” boilerplate lead
@@ -203,7 +203,9 @@ The third field is the **first 8 hex characters** of the Cursor chat UUID
 It is **not** the Redmine issue id and **not** the Discord thread `HHMM`.
 
 Example: Cursor chat `9b24dbfe-9335-4a0c-be69-d61cf3c57303` →
-`Session update · opencloud · 9b24dbfe` (note still goes to issue `#7530`).
+`Wiki note format · opencloud · 9b24dbfe` (note still goes to issue `#7530`).
+Unbound session (`project` `none`, note on `#8066`) → `Discord table rewrite · maestro · 6c636d8a`.
+Never `Session update · none`.
 
 ### Textile cheatsheet (use these)
 

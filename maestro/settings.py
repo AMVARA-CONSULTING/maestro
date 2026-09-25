@@ -46,6 +46,8 @@ class Settings:
     timezone: str
     cursor_agent_bin: str
     cursor_agent_timeout: float
+    cursor_agent_soft_timeout: float
+    cursor_agent_soft_max_nudges: int
     cursor_agent_default_model: str
     workspace: Path
     state_dir: Path
@@ -321,6 +323,23 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     host_cfg = raw.get("host") or {}
     nl_cfg = raw.get("nl") or {}
     default_timeout = float(ca_cfg.get("timeout_seconds") or 3600)
+    soft_timeout = float(
+        os.environ.get("MAESTRO_CURSOR_SOFT_TIMEOUT")
+        or ca_cfg.get("soft_timeout_seconds")
+        or 1500
+    )
+    soft_max_nudges = int(
+        os.environ.get("MAESTRO_CURSOR_SOFT_MAX_NUDGES")
+        or ca_cfg.get("soft_max_nudges")
+        or 2
+    )
+    if soft_max_nudges < 0:
+        soft_max_nudges = 0
+    if soft_timeout < 0:
+        soft_timeout = 0.0
+    # Soft wall only makes sense strictly below the hard wall.
+    if soft_timeout > 0 and soft_timeout >= default_timeout:
+        soft_timeout = 0.0
     if not isinstance(pi_cfg, dict):
         pi_cfg = {}
 
@@ -405,6 +424,8 @@ def load_settings(repo_root: Path | None = None) -> Settings:
             or "/root/.local/bin/cursor-agent"
         ),
         cursor_agent_timeout=default_timeout,
+        cursor_agent_soft_timeout=soft_timeout,
+        cursor_agent_soft_max_nudges=soft_max_nudges,
         cursor_agent_default_model=resolve_cursor_model(
             str(
                 os.environ.get("MAESTRO_CURSOR_MODEL")

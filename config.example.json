@@ -23,6 +23,8 @@
     "enabled": true,
     "bin_path": "/usr/local/bin/cursor-agent",
     "timeout_seconds": 3600,
+    "soft_timeout_seconds": 1500,
+    "soft_max_nudges": 2,
     "workspace": "/path/to/workspace",
     "default_model": "auto"
   },

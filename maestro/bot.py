@@ -34,6 +34,8 @@ from maestro.cursor_agent import (
     AgentCancelled,
     AgentProcSlot,
     CursorAgentResult,
+    SoftWallTimeout,
+    SOFT_WALL_CHECKPOINT_PROMPT,
     call_cursor_agent_session,
     create_cursor_chat,
     write_rendered_prompt,
@@ -44,6 +46,7 @@ from maestro.cursor_models import (
     discord_cursor_model_choices,
     resolve_cursor_model,
 )
+from maestro.discord_delivery import deliver_text, send_text
 from maestro.discord_interaction_errors import is_unknown_interaction_error
 from maestro.nl_router import (
     NLInvoke,
@@ -76,6 +79,7 @@ from maestro.redmine_notes import (
     post_session_close_notes,
     resolve_catalog_doc_issue_id,
     resolve_close_note_issue_id,
+    split_close_summary,
 )
 from maestro.restart_guard import (
     is_restart_pending,
@@ -132,7 +136,10 @@ _QUEUE_MAX = 5
 _CLOSE_SUMMARY_TIMEOUT = 120.0
 _CLOSE_SUMMARY_PROMPT = """Summarize this Maestro Discord persist session for the operator.
 
-Write 2-5 short bullets of concrete outcomes (what changed and the result). Prefer paths, hosts, #issue ids, and short log facts when useful. Skip filler, process chatter, and empty “discussed X” lines. If little happened, 1-2 bullets is enough. Use English only (ASD-STE100: short sentences). The same text is posted to Discord and embedded in the MaestroBot Redmine close note, which must never mix languages. No secrets, tokens, passwords, or credential-bearing paths. No screenshots or file-attachment talk unless the operator asked for them. Plain Discord markdown only. No preamble before the bullets."""
+First line, exactly: Title: <two to five English words naming the problem or the fix>
+Never use these titles: Session update, Note, Update, Summary, none, WIP.
+Then a blank line.
+Then 2-5 short bullets of concrete outcomes (what changed and the result). Prefer paths, hosts, #issue ids, and short log facts when useful. Skip filler, process chatter, and empty “discussed X” lines. If little happened, 1-2 bullets is enough. Use English only (ASD-STE100: short sentences). The same bullets are posted to Discord and embedded in the MaestroBot Redmine close note, which must never mix languages. No secrets, tokens, passwords, or credential-bearing paths. No screenshots or file-attachment talk unless the operator asked for them. Plain Discord markdown only. No other preamble."""
 
 
 async def _message_addresses_bot(
@@ -699,7 +706,7 @@ class MaestroBot(discord.Client):
         text: str,
         user: discord.abc.User,
         source: str,
-        set_status: Callable[[str], Awaitable[None]],
+        set_status: Callable[..., Awaitable[bool | None]],
         send_extra: Callable[[str], Awaitable[None]],
         channel: discord.abc.Messageable | None = None,
         resume_chat_id: str | None = None,
@@ -787,26 +794,68 @@ class MaestroBot(discord.Client):
                 if project_id != "none"
                 else f"Running cursor-agent · `{model_id}`"
             )
+            soft_s = float(self.settings.cursor_agent_soft_timeout)
+            hard_s = float(self.settings.cursor_agent_timeout)
+            max_nudges = int(self.settings.cursor_agent_soft_max_nudges)
+            # Soft checkpoint only for persist resumes (queue must stay intact).
+            use_soft = bool(resume_chat_id) and soft_s > 0 and max_nudges > 0
+            nudges = 0
+            current_task = task
+            current_inject = inject_prompt_template
+            session_ctx = self._ca_session_context(
+                user=user,
+                source=source,
+                project=project,
+                persist=persist or bool(resume_chat_id),
+                outbound_dir=outbound_dir,
+            )
             try:
-                result = await call_cursor_agent_session(
-                    bin_path=self.settings.cursor_agent_bin,
-                    workspace=workspace,
-                    prompt_path=prompt_path,
-                    state_dir=self.settings.state_dir,
-                    user_request=task,
-                    model=model_id,
-                    session_context=self._ca_session_context(
-                        user=user,
-                        source=source,
-                        project=project,
-                        persist=persist or bool(resume_chat_id),
-                        outbound_dir=outbound_dir,
-                    ),
-                    timeout_seconds=self.settings.cursor_agent_timeout,
-                    resume_chat_id=resume_chat_id,
-                    inject_prompt_template=inject_prompt_template,
-                    proc_slot=proc_slot,
-                )
+                while True:
+                    # Persist soft wall: each attempt uses soft_s until nudge budget
+                    # is exhausted (then hard TimeoutError; queue drop stays on hard only).
+                    timeout_s = soft_s if use_soft else hard_s
+                    try:
+                        result = await call_cursor_agent_session(
+                            bin_path=self.settings.cursor_agent_bin,
+                            workspace=workspace,
+                            prompt_path=prompt_path if current_inject else None,
+                            state_dir=self.settings.state_dir,
+                            user_request=current_task,
+                            model=model_id,
+                            session_context=session_ctx,
+                            timeout_seconds=timeout_s,
+                            resume_chat_id=resume_chat_id,
+                            inject_prompt_template=current_inject,
+                            proc_slot=proc_slot,
+                            soft_wall=use_soft,
+                        )
+                        break
+                    except SoftWallTimeout as e:
+                        nudges += 1
+                        if nudges > max_nudges:
+                            raise TimeoutError(
+                                f"cursor-agent hard wall after {nudges} soft "
+                                f"checkpoint(s) (soft={soft_s:.0f}s, hard={hard_s:.0f}s, "
+                                f"local chat {resume_chat_id})"
+                            ) from e
+                        mins = max(1, int(round(soft_s / 60.0)))
+                        logger.warning(
+                            "soft wall checkpoint source=%s chat=%s nudge=%s/%s soft=%ss",
+                            source,
+                            resume_chat_id or "-",
+                            nudges,
+                            max_nudges,
+                            int(soft_s),
+                        )
+                        await send_extra(
+                            f"**Soft wall** · {mins} min · checkpoint injected · "
+                            f"queue **kept** ({nudges}/{max_nudges})"
+                        )
+                        beat.update_detail(
+                            f"Soft wall checkpoint ({nudges}/{max_nudges})"
+                        )
+                        current_task = SOFT_WALL_CHECKPOINT_PROMPT
+                        current_inject = False
             except AgentCancelled as e:
                 await beat.stop()
                 await set_status(
@@ -853,9 +902,17 @@ class MaestroBot(discord.Client):
         )
         body = header + result.discord_text(secret_literals=self._secret_literals())
         parts = chunk_discord(body)
-        await set_status(parts[0])
-        for part in parts[1:]:
-            await send_extra(part[:_DISCORD_MSG_MAX])
+        delivered = bool(await set_status(parts[0], reliable=True))
+        if delivered:
+            for part in parts[1:]:
+                await send_extra(part[:_DISCORD_MSG_MAX])
+        else:
+            logger.error(
+                "/ca reply not delivered source=%s project=%s chat=%s",
+                source,
+                project_id,
+                result.session_id,
+            )
         if channel is not None:
             await self._send_outbound_files(
                 channel,
@@ -863,10 +920,11 @@ class MaestroBot(discord.Client):
                 agent_text=result.stdout or "",
             )
         logger.info(
-            "/ca done source=%s project=%s ok=%s chat=%s",
+            "/ca done source=%s project=%s ok=%s delivered=%s chat=%s",
             source,
             project_id,
             result.ok,
+            delivered,
             result.session_id,
         )
 
@@ -980,7 +1038,7 @@ class MaestroBot(discord.Client):
         keep_stop = True
         fallback_msg: discord.Message | None = None
 
-        async def set_status(content: str) -> None:
+        async def set_status(content: str, *, reliable: bool = False) -> bool:
             nonlocal fallback_msg
             view = (
                 stop_view
@@ -994,6 +1052,7 @@ class MaestroBot(discord.Client):
                 view=view,
                 fallback_msg=fallback_msg,
             )
+            return True
 
         async def send_extra(content: str) -> None:
             text = content[:_DISCORD_MSG_MAX]
@@ -1045,7 +1104,7 @@ class MaestroBot(discord.Client):
         text: str,
         user: discord.abc.User,
         source: str,
-        set_status: Callable[[str], Awaitable[None]],
+        set_status: Callable[..., Awaitable[bool | None]],
         send_extra: Callable[[str], Awaitable[None]],
         channel: discord.abc.Messageable | None = None,
         pi_session_id: str | None = None,
@@ -1209,9 +1268,17 @@ class MaestroBot(discord.Client):
         )
         body = header + result.discord_text(secret_literals=self._secret_literals())
         parts = chunk_discord(body)
-        await set_status(parts[0])
-        for part in parts[1:]:
-            await send_extra(part[:_DISCORD_MSG_MAX])
+        delivered = bool(await set_status(parts[0], reliable=True))
+        if delivered:
+            for part in parts[1:]:
+                await send_extra(part[:_DISCORD_MSG_MAX])
+        else:
+            logger.error(
+                "/pi reply not delivered source=%s project=%s run=%s",
+                source,
+                project_id,
+                result.session_id,
+            )
         if channel is not None and outbound_dir is not None:
             await self._send_outbound_files(
                 channel,
@@ -1219,10 +1286,11 @@ class MaestroBot(discord.Client):
                 agent_text=result.stdout or "",
             )
         logger.info(
-            "/pi done source=%s project=%s ok=%s run=%s tools=%s",
+            "/pi done source=%s project=%s ok=%s delivered=%s run=%s tools=%s",
             source,
             project_id,
             result.ok,
+            delivered,
             result.session_id,
             result.tools_used,
         )
@@ -1300,7 +1368,7 @@ class MaestroBot(discord.Client):
             elif saved is not None:
                 task = merge_text_with_attachments(task, [saved])
 
-        async def set_status(content: str) -> None:
+        async def set_status(content: str, *, reliable: bool = False) -> bool:
             nonlocal fallback_msg
             view = (
                 stop_view
@@ -1314,6 +1382,7 @@ class MaestroBot(discord.Client):
                 view=view,
                 fallback_msg=fallback_msg,
             )
+            return True
 
         async def send_extra(content: str) -> None:
             chunk = content[:_DISCORD_MSG_MAX]
@@ -1521,7 +1590,7 @@ class MaestroBot(discord.Client):
 
     async def _post_original_msg(self, thread: discord.Thread, text: str) -> None:
         """Echo the operator's first prompt into the new persist thread."""
-        clean = sanitize_for_discord((text or "").strip())
+        clean = sanitize_for_discord((text or "").strip(), rewrite_tables=False)
         if not clean:
             return
         body = f"**Original msg:**\n{clean}"
@@ -1861,28 +1930,33 @@ class MaestroBot(discord.Client):
         )
         keep_stop = True
 
-        async def set_status(content: str) -> None:
+        async def set_status(content: str, *, reliable: bool = False) -> bool:
             view = (
                 stop_view
                 if keep_stop and not stop_view.is_finished()
                 else None
             )
-            try:
-                await status_msg.edit(
-                    content=content[:_DISCORD_MSG_MAX],
-                    view=view,
-                )
-            except discord.HTTPException:
-                try:
-                    await channel.send(content[:_DISCORD_MSG_MAX])
-                except discord.HTTPException:
-                    pass
+
+            async def _edit(body: str) -> discord.Message:
+                return await status_msg.edit(content=body, view=view)
+
+            async def _send(body: str) -> discord.Message:
+                return await channel.send(body)
+
+            result = await deliver_text(
+                content,
+                edit=_edit,
+                send=_send if reliable else None,
+                reliable=reliable,
+                limit=_DISCORD_MSG_MAX,
+            )
+            return result.ok
 
         async def send_extra(content: str) -> None:
-            try:
-                await channel.send(content[:_DISCORD_MSG_MAX])
-            except discord.HTTPException as e:
-                logger.warning("thread extra send failed: %s", e)
+            async def _send(body: str) -> discord.Message:
+                return await channel.send(body)
+
+            await send_text(content, send=_send, limit=_DISCORD_MSG_MAX)
 
         workspace = Path(rec.workspace)
         project = self.catalog.get(rec.project_id)
@@ -1981,8 +2055,13 @@ class MaestroBot(discord.Client):
             stop_view.stop()
             try:
                 await status_msg.edit(view=None)
-            except discord.HTTPException:
-                pass
+            except discord.HTTPException as e:
+                logger.warning(
+                    "persist stop-button clear failed thread=%s http=%s code=%s",
+                    thread_id,
+                    getattr(e, "status", None),
+                    getattr(e, "code", None),
+                )
             if self._thread_slots.get(thread_id) is slot:
                 self._thread_slots.pop(thread_id, None)
 
@@ -2188,6 +2267,7 @@ class MaestroBot(discord.Client):
         if summarize and rec is not None and rec.status == "active":
             try:
                 summary = await self._summarize_persist_session(rec, thread)
+                _, discord_summary = split_close_summary(summary)
                 rm_note = ""
                 if post_redmine:
                     try:
@@ -2199,8 +2279,8 @@ class MaestroBot(discord.Client):
                             "redmine close notes failed thread=%s", thread_id
                         )
                 if rm_note:
-                    summary = f"{summary}\n- {rm_note}"
-                await self._post_close_summary(rec, summary)
+                    discord_summary = f"{discord_summary}\n- {rm_note}"
+                await self._post_close_summary(rec, discord_summary)
             except Exception:
                 logger.exception("close summary failed thread=%s", thread_id)
 
@@ -2614,16 +2694,34 @@ class MaestroBot(discord.Client):
             keep_stop = True
             status_ref = status_message
 
-            async def set_status(content: str) -> None:
+            async def set_status(content: str, *, reliable: bool = False) -> bool:
                 nonlocal status_ref
                 view = (
                     stop_view
                     if keep_stop and not stop_view.is_finished()
                     else None
                 )
-                status_ref = await _nl_edit_or_reply(
-                    message, status_ref, content, view=view
+                if not reliable:
+                    status_ref = await _nl_edit_or_reply(
+                        message, status_ref, content, view=view
+                    )
+                    return status_ref is not None
+
+                async def _edit(body: str) -> discord.Message:
+                    assert status_ref is not None
+                    return await status_ref.edit(content=body, view=view)
+
+                async def _send(body: str) -> discord.Message:
+                    return await message.reply(body, mention_author=False)
+
+                result = await deliver_text(
+                    content,
+                    edit=_edit if status_ref is not None else None,
+                    send=_send,
+                    reliable=True,
+                    limit=_DISCORD_MSG_MAX,
                 )
+                return result.ok
 
             async def send_extra(content: str) -> None:
                 try:

@@ -16,10 +16,8 @@ This is a `/ca` session. **cursor-agent always runs on the Maestro host** (`{mae
 
 ### Hosts
 
-| Name | Role |
-|------|------|
-| **example-home** | Maestro home (this runner). |
-| **example-remote** | Reach with `ssh example-remote`. |
+- **example-home** → Maestro home (this runner).
+- **example-remote** → Reach with `ssh example-remote`.
 
 ### Target for this run
 

@@ -140,6 +140,35 @@ def test_chunk_retries_then_ok() -> None:
     assert result.ok and result.via == "send" and result.attempts == 2
 
 
+def test_publish_final_runs_after_stop_under_lock() -> None:
+    from maestro import status_heartbeat as sh
+
+    order: list[str] = []
+
+    async def set_status(content: str) -> None:
+        order.append(f"hb:{content[:12]}")
+
+    async def publish() -> bool:
+        order.append("final")
+        return True
+
+    async def _run_case() -> None:
+        old = sh._SETTLE_AFTER_STOP_S
+        sh._SETTLE_AFTER_STOP_S = 0
+        try:
+            beat = sh.StatusHeartbeat(set_status, headline="H", detail="D", interval_seconds=60.0)
+            await beat.start()
+            ok = await beat.publish_final(publish)
+            assert ok is True
+            assert "final" in order
+            assert beat._done is True
+            assert beat._task is None
+        finally:
+            sh._SETTLE_AFTER_STOP_S = old
+
+    _run(_run_case())
+
+
 async def _nosleep(_seconds: float) -> None:
     return None
 
@@ -156,4 +185,5 @@ if __name__ == "__main__":
     test_stuck_heartbeat_resends()
     test_total_failure_sends_notice()
     test_chunk_retries_then_ok()
+    test_publish_final_runs_after_stop_under_lock()
     print("discord_delivery tests ok")

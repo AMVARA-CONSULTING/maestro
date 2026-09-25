@@ -88,7 +88,7 @@ from maestro.restart_guard import (
 from maestro.sanitize import chunk_discord, sanitize_for_discord
 from maestro.sessions import SessionRecord, SessionStore
 from maestro.settings import Settings
-from maestro.status_heartbeat import StatusHeartbeat
+from maestro.status_heartbeat import StatusHeartbeat, status_looks_stuck
 from maestro.thread_queue import ThreadQueueManager
 
 logger = logging.getLogger("maestro")
@@ -902,7 +902,12 @@ class MaestroBot(discord.Client):
         )
         body = header + result.discord_text(secret_literals=self._secret_literals())
         parts = chunk_discord(body)
-        delivered = bool(await set_status(parts[0], reliable=True))
+
+        async def _publish_final() -> bool:
+            return bool(await set_status(parts[0], reliable=True))
+
+        # revisar: publish_final (settle+lock) vs always-new-message delivery
+        delivered = await beat.publish_final(_publish_final)
         if delivered:
             for part in parts[1:]:
                 await send_extra(part[:_DISCORD_MSG_MAX])
@@ -1268,7 +1273,12 @@ class MaestroBot(discord.Client):
         )
         body = header + result.discord_text(secret_literals=self._secret_literals())
         parts = chunk_discord(body)
-        delivered = bool(await set_status(parts[0], reliable=True))
+
+        async def _publish_final() -> bool:
+            return bool(await set_status(parts[0], reliable=True))
+
+        # revisar: same final-publish path as /ca (heartbeat settle + lock)
+        delivered = await beat.publish_final(_publish_final)
         if delivered:
             for part in parts[1:]:
                 await send_extra(part[:_DISCORD_MSG_MAX])
@@ -1950,7 +1960,32 @@ class MaestroBot(discord.Client):
                 reliable=reliable,
                 limit=_DISCORD_MSG_MAX,
             )
-            return result.ok
+            if not result.ok or not reliable:
+                return result.ok
+            # revisar: refetch catches false delivered=True when spinner remains
+            try:
+                fresh = await channel.fetch_message(status_msg.id)
+            except discord.HTTPException as e:
+                logger.warning(
+                    "persist status refetch failed thread=%s http=%s",
+                    thread_id,
+                    getattr(e, "status", None),
+                )
+                return True
+            if not status_looks_stuck(fresh.content):
+                return True
+            logger.warning(
+                "persist status still heartbeat after final edit thread=%s; retry",
+                thread_id,
+            )
+            retry = await deliver_text(
+                content,
+                edit=_edit,
+                send=_send,
+                reliable=True,
+                limit=_DISCORD_MSG_MAX,
+            )
+            return retry.ok
 
         async def send_extra(content: str) -> None:
             async def _send(body: str) -> discord.Message:

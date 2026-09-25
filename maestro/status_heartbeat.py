@@ -12,8 +12,13 @@ import discord
 logger = logging.getLogger(__name__)
 
 StatusCallback = Callable[[str], Awaitable[None]]
+FinalPublish = Callable[[], Awaitable[bool]]
 
 _FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+_STUCK = "still running"
+
+# revisar: 0.1s settle after stop — confirm enough vs Discord RTT; raise if flaky
+_SETTLE_AFTER_STOP_S = 0.1
 
 
 def format_elapsed(seconds: float) -> str:
@@ -33,6 +38,9 @@ class StatusHeartbeat:
     Edits are serialized. After ``stop()``, heartbeat ticks must not overwrite
     the final status (fixes a race where an in-flight ``still running`` edit
     landed after the agent reply).
+
+    Prefer ``publish_final()`` for the agent reply so the final edit runs under
+    the same lock after heartbeat drain + a short settle.
     """
 
     def __init__(
@@ -135,3 +143,25 @@ class StatusHeartbeat:
         # Drain any heartbeat edit that held the lock before _done flipped.
         async with self._edit_lock:
             return
+
+    async def publish_final(self, publish: FinalPublish) -> bool:
+        """Stop heartbeat, settle, then run ``publish`` under the edit lock.
+
+        Keeps the same status message (queue order) while preventing a late
+        ``still running`` edit from racing the agent reply.
+
+        # revisar: confirm settle+lock cures delivered=True / stuck spinner case
+        """
+        await self.stop()
+        # revisar: brief pause so Discord can finish applying the last heartbeat
+        await asyncio.sleep(_SETTLE_AFTER_STOP_S)
+        async with self._edit_lock:
+            ok = bool(await publish())
+            return ok
+
+
+def status_looks_stuck(content: str | None) -> bool:
+    """True when a status message still shows the heartbeat spinner line."""
+    if not content:
+        return False
+    return _STUCK in content

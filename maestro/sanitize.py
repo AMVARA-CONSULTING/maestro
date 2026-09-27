@@ -201,12 +201,121 @@ def sanitize_for_discord(
     return out
 
 
+def _fence_info(line: str) -> str | None:
+    """Return fence language (possibly "") if *line* is a fence marker, else None."""
+    stripped = line.lstrip().rstrip("\r\n")
+    if not stripped.startswith("```"):
+        return None
+    return stripped[3:].strip()
+
+
 def chunk_discord(text: str, limit: int = 1900) -> list[str]:
+    """Split text for Discord without breaking Markdown code fences mid-block.
+
+    Prefer newline boundaries. If a cut falls inside a fence, close the fence in
+    the current chunk and reopen it (same language tag) in the next chunk so
+    Discord does not leak code as plain text.
+    """
     text = text.strip() or "(empty)"
+    if limit < 32:
+        raise ValueError("chunk_discord limit must be >= 32")
     if len(text) <= limit:
         return [text]
+
     parts: list[str] = []
-    while text:
-        parts.append(text[:limit])
-        text = text[limit:]
-    return parts
+    buf: list[str] = []
+    length = 0
+    in_fence = False
+    fence_lang = ""
+    need_reopen: str | None = None
+
+    def _flush(*, close_fence: bool) -> None:
+        nonlocal buf, length, in_fence, need_reopen
+        if not buf:
+            return
+        body = "".join(buf)
+        if close_fence and in_fence:
+            if not body.endswith("\n"):
+                body += "\n"
+            body += "```"
+            need_reopen = fence_lang
+            in_fence = False
+        if len(body) > limit:
+            body = body[:limit]
+        parts.append(body)
+        buf = []
+        length = 0
+
+    def _ensure_reopen() -> None:
+        nonlocal buf, length, in_fence, need_reopen
+        if need_reopen is None:
+            return
+        opener = f"```{need_reopen}\n"
+        buf.append(opener)
+        length += len(opener)
+        in_fence = True
+        need_reopen = None
+
+    def _reserve_after(line_info: str | None) -> int:
+        """Bytes to reserve so a mid-fence chunk can still append a closer."""
+        if line_info is not None:
+            # Toggle: open → will be in fence; close → will be outside.
+            will_in = not in_fence
+        else:
+            will_in = in_fence
+        # Worst case closer is "\\n```" (4 chars).
+        return 4 if will_in else 0
+
+    def _apply_fence(line_info: str | None) -> None:
+        nonlocal in_fence, fence_lang
+        if line_info is None:
+            return
+        if in_fence:
+            in_fence = False
+            fence_lang = ""
+        else:
+            in_fence = True
+            fence_lang = line_info
+
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line
+        line_info = _fence_info(line)
+        while line:
+            _ensure_reopen()
+            reserve = _reserve_after(line_info)
+            room = limit - length - reserve
+            if room < 1 and buf:
+                _flush(close_fence=True)
+                continue
+            if room < 1:
+                # Pathological: opener alone filled the chunk.
+                _flush(close_fence=True)
+                _ensure_reopen()
+                reserve = _reserve_after(line_info)
+                room = max(1, limit - length - reserve)
+
+            if length + len(line) + reserve <= limit:
+                buf.append(line)
+                length += len(line)
+                _apply_fence(line_info)
+                break
+
+            if buf and length + len(line) + reserve > limit:
+                # Prefer splitting before this line when the buffer already has content.
+                _flush(close_fence=True)
+                continue
+
+            # Single line longer than the remaining budget: hard-cut mid-line.
+            take_n = max(1, room)
+            buf.append(line[:take_n])
+            length += take_n
+            line = line[take_n:]
+            line_info = None
+            _flush(close_fence=True)
+
+    _ensure_reopen()
+    if buf:
+        # Keep the author's final fence state (no synthetic closer on the last chunk).
+        _flush(close_fence=False)
+
+    return parts or [text[:limit]]

@@ -35,9 +35,17 @@ List:
 - **lu-zero** → Maestro home (local)
 - **lu-one** → Minecraft live (`ssh lu-one`)
 
+## Code fences (runbooks)
+
+- Prefer **short** fenced blocks (ideally one command per fence) so a Discord 2000-char split cannot leak mid-command as plain text.
+- Long runbooks / multi-step shell → outbound `.md` / `.txt` under the session outbound dir; keep the chat reply short with the path.
+- Runtime: `chunk_discord` closes and reopens fences across message chunks. Still write short fences; do not rely on chunking alone.
+
 ## Runtime
 
 `sanitize_for_discord` rewrites unfenced pipe tables before they are posted. Short tables become a monospace code block. Long 2-column tables become a `**key** → value` list. Wide tables become short per-item blocks. Text already inside a code fence is left as-is.
+
+`chunk_discord` splits long replies under the Discord limit without cutting a fence mid-block (closes in the current chunk, reopens with the same language tag in the next).
 
 ## Prompt alignment
 

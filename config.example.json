@@ -29,16 +29,9 @@
     "workspace": "/path/to/workspace",
     "default_model": "auto"
   },
-  "pi": {
-    "enabled": true,
-    "bin_path": "",
-    "provider": "ollama",
-    "model": "gemma4:latest",
+  "ollama": {
+    "base_url": "http://127.0.0.1:11434",
     "api_key": "ollama",
-    "timeout_seconds": 900,
-    "workspace": "/path/to/workspace",
-    "prompt": "pi-fleet-ops.md",
-    "ollama_base_url": "http://127.0.0.1:11434",
     "tunnel_script": "/path/to/ollama-tunnel.sh"
   },
   "host": {

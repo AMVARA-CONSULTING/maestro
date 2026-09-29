@@ -33,9 +33,10 @@ class SessionRecord:
     thread_name: str = ""
     #: Redmine issue ids mentioned during the session (for MaestroBot notes).
     mentioned_issue_ids: list[int] | None = None
-    #: Agent backend for this thread: ``cursor`` (/ca_persist) or ``pi`` (/pi_pers).
+    #: Agent kind for this thread. ``cursor`` = /ca_persist (Cursor or Ollama via agent-local).
+    #: Legacy ``pi`` rows are kept for migrate messaging only (retired).
     agent: str = "cursor"
-    #: cursor-agent ``--model`` for this thread (ignored when ``agent`` is ``pi``).
+    #: cursor-agent / agent-local ``--model`` for this thread.
     cursor_model: str = "auto"
 
     @classmethod

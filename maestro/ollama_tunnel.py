@@ -1,4 +1,4 @@
-"""Ollama reachability + SSH tunnel to amvara8 (shared by /pi)."""
+"""Ollama reachability + SSH tunnel to amvara8 (used by /ca agent-local)."""
 
 from __future__ import annotations
 

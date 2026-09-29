@@ -60,14 +60,13 @@ Same thread: read a log here, execute there, return one answer.
 | `/help` | Short guide |
 | `/ping` | Latency check |
 | `/list_projects` `[host]` | Catalogued projects |
-| `/ca` | One-shot cursor-agent |
-| `/ca_persist` | Thread + resumable Cursor chat |
-| `/pi` | One-shot pi + Ollama gemma4 (**slash only**, not NL) |
-| `/pi_pers` | Thread + resumable pi session (**slash only**, not NL) |
+| `/ca` | One-shot cursor-agent (always Auto) |
+| `/ca_persist` | Thread + resumable Cursor / agent-local chat |
+| `/ca_model` | Inside persist thread: set model (`[Cursor]` / `[Ollama]`) |
 | `/stop_ca` | Stop this thread's run + clear its queue |
 | `/thread_end` `[clean]` | Close session, summarize, delete the thread (`clean` skips Redmine) |
 | `/restart_maestro` | Restart the bot (**admin only**) |
-| `@Maestro` / reply | Natural language → usually `ca_persist` (never auto-starts `/pi`) |
+| `@Maestro` / reply | Natural language → usually `ca_persist` |
 
 ## Layout
 

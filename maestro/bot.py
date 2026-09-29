@@ -59,7 +59,6 @@ from maestro.nl_router import (
     starts_with_bot_mention,
     strip_bot_mention,
 )
-from maestro.pi_agent import call_pi_agent, new_pi_session_id
 from maestro.token_alert import (
     TokenAlertCooldown,
     classify_token_exhaustion,
@@ -99,7 +98,7 @@ chat_log = logging.getLogger("maestro.chat")
 
 _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy only)
 
-**What** — Discord ultra-orchestrator. Runs **cursor-agent** on lu-zero against a multi-host catalog (remote work via SSH). Optional **pi** (Ollama gemma4) for light ops chat/audit. Persist threads keep one agent session.
+**What** — Discord ultra-orchestrator. Runs **cursor-agent** / **agent-local** on lu-zero against a multi-host catalog (remote work via SSH). Ollama models via `/ca_model`. Persist threads keep one agent session.
 
 **Quick start**
 1. `/list_projects` — hosts & projects
@@ -113,12 +112,10 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca` `text` — one-shot (no thread; **Stop** on busy status; always **Auto**)
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
-• `/pi` `text` — one-shot pi + Ollama gemma4 (**slash only**, not NL)
-• `/pi_pers` `text` — thread + pi session resume (**slash only**, not NL)
-• `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca`/`/pi` uses the **Stop** button)
+• `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session (`clean` = no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
-• `@Maestro` / reply — NL → usually `ca_persist` (never auto-starts `/pi`; router always Auto)
+• `@Maestro` / reply — NL → usually `ca_persist` (router always Auto unless you ask for a model)
 
 **Also**
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
@@ -130,7 +127,6 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 _DENY = "Maestro only responds to **allowlisted** operators."
 _DENY_RESTART = "`/restart_maestro` is **Luipy only**."
 _CA_PROMPT = "ca-lu-zero.md"
-_PI_PROMPT = "pi-fleet-ops.md"
 _DISCORD_MSG_MAX = 2000
 _NL_STATUS_ROUTING = "Routing your message…"
 _HEARTBEAT_INTERVAL = 8.0
@@ -595,38 +591,6 @@ class MaestroBot(discord.Client):
             await bot._run_ca_model(interaction, model=model.value)
 
         @self.tree.command(
-            name="pi",
-            description="One-shot pi + Ollama gemma4 (slash only; not NL)",
-        )
-        @app_commands.describe(
-            text="Prompt / task for pi (ops chat / audit)",
-            attachment="Optional image/file for pi to read (vision / context)",
-        )
-        async def pi_cmd(
-            interaction: discord.Interaction,
-            text: str,
-            attachment: discord.Attachment | None = None,
-        ) -> None:
-            await bot._run_pi_slash(interaction, text=text, attachment=attachment)
-
-        @self.tree.command(
-            name="pi_pers",
-            description="Persistent pi + Ollama gemma4 thread (slash only; not NL)",
-        )
-        @app_commands.describe(
-            text="First prompt / task for the pi persist session",
-            attachment="Optional image/file for the first turn",
-        )
-        async def pi_pers_cmd(
-            interaction: discord.Interaction,
-            text: str,
-            attachment: discord.Attachment | None = None,
-        ) -> None:
-            await bot._run_pi_pers_slash(
-                interaction, text=text, attachment=attachment
-            )
-
-        @self.tree.command(
             name="stop_ca",
             description="Stop this persist thread's running resume (queue cleared; thread kept)",
         )
@@ -872,7 +836,7 @@ class MaestroBot(discord.Client):
                             backend=resolved.backend,
                             agent_local_bin=self.settings.agent_local_bin,
                             ollama_base_url=self.settings.ollama_base_url,
-                            ollama_api_key=self.settings.pi_api_key,
+                            ollama_api_key=self.settings.ollama_api_key,
                         )
                         break
                     except SoftWallTimeout as e:
@@ -1150,208 +1114,6 @@ class MaestroBot(discord.Client):
             if self._oneshot_slots.get(run_id) is slot:
                 self._oneshot_slots.pop(run_id, None)
 
-    async def _run_pi_core(
-        self,
-        *,
-        text: str,
-        user: discord.abc.User,
-        source: str,
-        set_status: Callable[..., Awaitable[bool | None]],
-        send_extra: Callable[[str], Awaitable[None]],
-        channel: discord.abc.Messageable | None = None,
-        pi_session_id: str | None = None,
-        append_system_prompt: bool = True,
-        persist: bool = False,
-        workspace: Path | None = None,
-        project: ProjectEntry | None = None,
-        project_id: str | None = None,
-        proc_slot: AgentProcSlot | None = None,
-        outbound_dir: Path | None = None,
-    ) -> None:
-        if not self.settings.pi_enabled:
-            await set_status("**pi** is disabled in config (`pi.enabled`).")
-            return
-        task = text.strip()
-        if not task:
-            await set_status("Provide a non-empty prompt / task.")
-            return
-
-        if workspace is None or project_id is None:
-            try:
-                workspace, project_id, project = self._resolve_workspace(task)
-            except FileNotFoundError as e:
-                await set_status(str(e))
-                return
-
-        assert workspace is not None and project_id is not None
-        # pi tools run on lu-zero; prefer configured pi workspace for host ops.
-        pi_workspace = self.settings.pi_workspace
-        if not pi_workspace.is_dir():
-            pi_workspace = workspace
-
-        logger.info(
-            "/pi source=%s user=%s project=%s persist=%s session=%s text_len=%s",
-            source,
-            user.id,
-            project_id,
-            persist,
-            pi_session_id or "-",
-            len(task),
-        )
-        bound = f" · `{project_id}`" if project_id != "none" else ""
-        cat_host = project.host if project is not None else self.settings.local_host
-        mode = "pi_pers" if persist or pi_session_id else "pi"
-        model = self.settings.pi_model
-        headline = (
-            f"**Maestro /{mode}** · `{cat_host}`{bound} · pi `{model}`"
-            f" (runner `{self.settings.local_host}`)"
-        )
-        beat = StatusHeartbeat(
-            set_status,
-            headline=headline,
-            detail="Starting",
-            interval_seconds=_HEARTBEAT_INTERVAL,
-            channel=channel,
-        )
-        await beat.start()
-
-        template = self.settings.prompts_dir / (
-            self.settings.pi_prompt_name or _PI_PROMPT
-        )
-        rendered_prompt: Path | None = None
-        result = None
-        try:
-            if not template.is_file():
-                await beat.stop()
-                await set_status(f"Pi prompt template missing: `{template}`")
-                return
-
-            project_path = str(project.path) if project is not None else str(pi_workspace)
-            if append_system_prompt:
-                rendered_prompt = write_rendered_prompt(
-                    template,
-                    host_name=cat_host,
-                    maestro_host=self.settings.local_host,
-                    workspace=str(pi_workspace),
-                    project_id=project_id,
-                    project_path=project_path,
-                    ssh_alias=(
-                        project.ssh_alias
-                        if project is not None
-                        else self.settings.local_host
-                    ),
-                    is_remote=(
-                        "false"
-                        if project is None
-                        or project.is_local_to(self.settings.local_host)
-                        else "true"
-                    ),
-                )
-                prompt_for_pi = rendered_prompt
-            else:
-                prompt_for_pi = template
-
-            beat.update_detail(f"Running pi ({model})")
-
-            async def on_progress(msg: str) -> None:
-                beat.update_detail(msg)
-
-            try:
-                result = await call_pi_agent(
-                    repo_root=self.settings.repo_root,
-                    state_dir=self.settings.state_dir,
-                    workspace=pi_workspace,
-                    prompt_path=prompt_for_pi,
-                    user_request=task,
-                    session_context=self._ca_session_context(
-                        user=user,
-                        source=source,
-                        project=project,
-                        persist=persist or bool(pi_session_id),
-                        outbound_dir=outbound_dir,
-                    ),
-                    bin_path=self.settings.pi_bin,
-                    ollama_base_url=self.settings.ollama_base_url,
-                    tunnel_script=self.settings.ollama_tunnel_script,
-                    provider=self.settings.pi_provider,
-                    model=model,
-                    api_key=self.settings.pi_api_key,
-                    timeout_seconds=self.settings.pi_timeout,
-                    pi_session_id=pi_session_id,
-                    append_system_prompt=append_system_prompt,
-                    proc_slot=proc_slot,
-                    on_progress=on_progress,
-                )
-            except AgentCancelled as e:
-                await beat.stop()
-                await set_status(
-                    f"**Stopped** · this thread only · ready for a new prompt.\n`{e}`"
-                )
-                if persist or pi_session_id:
-                    raise
-                return
-            except TimeoutError as e:
-                await beat.stop()
-                await set_status(f"**Timed out**\n{e}")
-                if persist or pi_session_id:
-                    raise
-                return
-            except Exception as e:
-                logger.exception("/pi failed source=%s", source)
-                await beat.stop()
-                await set_status(f"**Error**\n{type(e).__name__}: {e}")
-                if persist or pi_session_id:
-                    raise
-                return
-        finally:
-            await beat.stop()
-            if rendered_prompt is not None:
-                try:
-                    rendered_prompt.unlink(missing_ok=True)
-                except OSError:
-                    pass
-
-        if result is None:
-            return
-
-        header = (
-            f"**Maestro /{mode}** · `{self.settings.local_host}` · `{project_id}` · "
-            f"pi `{result.model}` · run `{result.session_id}` · exit {result.exit_code}\n\n"
-        )
-        body = header + result.discord_text(secret_literals=self._secret_literals())
-        parts = chunk_discord(body)
-
-        async def _publish_final() -> bool:
-            return bool(await set_status(parts[0], reliable=True))
-
-        # revisar: same final-publish path as /ca (heartbeat settle + lock)
-        delivered = await beat.publish_final(_publish_final)
-        if delivered:
-            for part in parts[1:]:
-                await send_extra(part[:_DISCORD_MSG_MAX])
-        else:
-            logger.error(
-                "/pi reply not delivered source=%s project=%s run=%s",
-                source,
-                project_id,
-                result.session_id,
-            )
-        if channel is not None and outbound_dir is not None:
-            await self._send_outbound_files(
-                channel,
-                outbound_dir=outbound_dir,
-                agent_text=result.stdout or "",
-            )
-        logger.info(
-            "/pi done source=%s project=%s ok=%s delivered=%s run=%s tools=%s",
-            source,
-            project_id,
-            result.ok,
-            delivered,
-            result.session_id,
-            result.tools_used,
-        )
-
     async def _save_slash_attachment(
         self,
         attachment: discord.Attachment,
@@ -1381,182 +1143,6 @@ class MaestroBot(discord.Client):
             ),
             None,
         )
-
-    async def _run_pi_slash(
-        self,
-        interaction: discord.Interaction,
-        *,
-        text: str,
-        attachment: discord.Attachment | None = None,
-    ) -> None:
-        if not self._is_allowed(interaction.user.id):
-            await interaction.response.send_message(_DENY, ephemeral=True)
-            return
-        if not text.strip() and attachment is None:
-            await interaction.response.send_message(
-                "Provide a **text** argument (and optional attachment).",
-                ephemeral=True,
-            )
-            return
-        try:
-            await interaction.response.defer(ephemeral=False, thinking=True)
-        except discord.HTTPException as e:
-            if is_unknown_interaction_error(e):
-                logger.warning("/pi defer failed (unknown interaction): %s", e)
-                return
-            raise
-
-        run_id = interaction.id
-        slot = AgentProcSlot()
-        self._oneshot_slots[run_id] = slot
-        stop_view = StopCaView(self, run_id, kind="oneshot")
-        keep_stop = True
-        fallback_msg: discord.Message | None = None
-        task = text.strip() or "Review the attached file(s)."
-        out_dir = oneshot_outbound_dir(self.settings.state_dir, interaction.id)
-
-        if attachment is not None:
-            dest = oneshot_attachments_dir(self.settings.state_dir, interaction.id)
-            saved, err = await self._save_slash_attachment(attachment, dest=dest)
-            if err:
-                await self._edit_interaction(
-                    interaction, f"**Attachment** · {err}"
-                )
-            elif saved is not None:
-                task = merge_text_with_attachments(task, [saved])
-
-        async def set_status(content: str, *, reliable: bool = False) -> bool:
-            nonlocal fallback_msg
-            view = (
-                stop_view
-                if keep_stop and not stop_view.is_finished()
-                else None
-            )
-            fallback_msg = await self._edit_interaction(
-                interaction,
-                content,
-                channel=interaction.channel,
-                view=view,
-                fallback_msg=fallback_msg,
-            )
-            return True
-
-        async def send_extra(content: str) -> None:
-            chunk = content[:_DISCORD_MSG_MAX]
-            try:
-                await interaction.followup.send(chunk)
-                return
-            except discord.HTTPException as e:
-                logger.warning("pi followup chunk failed: %s", e)
-            ch = interaction.channel
-            if ch is None:
-                return
-            try:
-                await ch.send(chunk)
-            except discord.HTTPException as e:
-                logger.warning("pi channel chunk failed: %s", e)
-
-        try:
-            await self._run_pi_core(
-                text=task,
-                user=interaction.user,
-                source="slash-pi",
-                set_status=set_status,
-                send_extra=send_extra,
-                channel=interaction.channel,
-                proc_slot=slot,
-                outbound_dir=out_dir,
-            )
-        finally:
-            keep_stop = False
-            stop_view.stop()
-            try:
-                await interaction.edit_original_response(view=None)
-            except discord.HTTPException:
-                pass
-            if fallback_msg is not None:
-                try:
-                    await fallback_msg.edit(view=None)
-                except discord.HTTPException:
-                    pass
-            if self._oneshot_slots.get(run_id) is slot:
-                self._oneshot_slots.pop(run_id, None)
-
-    async def _run_pi_pers_slash(
-        self,
-        interaction: discord.Interaction,
-        *,
-        text: str,
-        attachment: discord.Attachment | None = None,
-    ) -> None:
-        if not self._is_allowed(interaction.user.id):
-            await interaction.response.send_message(_DENY, ephemeral=True)
-            return
-        if not text.strip() and attachment is None:
-            await interaction.response.send_message(
-                "Provide a **text** argument for the first pi persist turn.",
-                ephemeral=True,
-            )
-            return
-        guild_id = interaction.guild.id if interaction.guild else None
-        if not self.settings.is_listen_guild(guild_id):
-            await interaction.response.send_message(
-                "Use `/pi_pers` in a Maestro guild channel (not DM).",
-                ephemeral=True,
-            )
-            return
-        try:
-            await interaction.response.defer(ephemeral=False, thinking=True)
-        except discord.HTTPException as e:
-            if is_unknown_interaction_error(e):
-                logger.warning("/pi_pers defer failed: %s", e)
-                return
-            raise
-
-        task = text.strip() or "Review the attached file(s)."
-        # Enrich text with slash attachment before opening the thread (first turn).
-        pre_attach_note: str | None = None
-        pending_attach: SavedAttachment | None = None
-        if attachment is not None:
-            # Temp dir until thread id exists; moved note uses thread dir after create.
-            staging = oneshot_attachments_dir(self.settings.state_dir, interaction.id)
-            saved, err = await self._save_slash_attachment(attachment, dest=staging)
-            if err:
-                pre_attach_note = f"**Attachment** · {err}"
-            elif saved is not None:
-                pending_attach = saved
-                task = merge_text_with_attachments(task, [saved])
-
-        await self._edit_interaction(interaction, "Creating pi session + Discord thread…")
-        try:
-            notify = await interaction.original_response()
-            thread = await self._start_persist_session(
-                user=interaction.user,
-                text=task,
-                notify_message=notify,
-                source="slash-pi-pers",
-                guild_id=guild_id,
-                agent="pi",
-            )
-            if pre_attach_note and isinstance(thread, discord.Thread):
-                await thread.send(pre_attach_note)
-            if pending_attach is not None and isinstance(thread, discord.Thread):
-                # Copy into thread attachments dir for TTL/cleanup alignment.
-                dest = thread_attachments_dir(self.settings.state_dir, thread.id)
-                dest.mkdir(parents=True, exist_ok=True)
-                target = dest / pending_attach.path.name
-                if pending_attach.path.resolve() != target.resolve():
-                    try:
-                        import shutil
-
-                        shutil.copy2(pending_attach.path, target)
-                    except OSError as e:
-                        logger.warning("pi_pers attach copy failed: %s", e)
-        except Exception as e:
-            logger.exception("pi_pers failed")
-            await self._edit_interaction(
-                interaction, f"**pi_pers failed**\n{type(e).__name__}: {e}"
-            )
 
     async def _run_ca_persist_slash(
         self,
@@ -1629,7 +1215,8 @@ class MaestroBot(discord.Client):
             return
         if (rec.agent or "cursor").casefold() == "pi":
             await interaction.response.send_message(
-                "This thread is **pi** — `/ca_model` applies to cursor-agent threads only.",
+                "**`/pi` retired.** Close this thread with `/thread_end` and open "
+                "`/ca_persist` · pick `[Ollama] gemma4` / `[Ollama] qwen` via `/ca_model`.",
                 ephemeral=True,
             )
             return
@@ -1801,22 +1388,14 @@ class MaestroBot(discord.Client):
         source: str,
         source_message: discord.Message | None = None,
         guild_id: int | None = None,
-        agent: str = "cursor",
         cursor_model: str | None = None,
     ) -> discord.Thread:
-        agent_kind = (agent or "cursor").strip().casefold()
-        if agent_kind not in {"cursor", "pi"}:
-            agent_kind = "cursor"
-        is_pi = agent_kind == "pi"
+        agent_kind = "cursor"
 
         model_warning: str | None = None
-        session_resolved = resolve_cursor_model(CURSOR_MODEL_AUTO)
-        if is_pi:
-            session_model = CURSOR_MODEL_AUTO
-        else:
-            session_resolved = resolve_cursor_model(cursor_model)
-            session_model = session_resolved.model
-            model_warning = session_resolved.warning
+        session_resolved = resolve_cursor_model(cursor_model)
+        session_model = session_resolved.model
+        model_warning = session_resolved.warning
 
         async def _notify(content: str) -> None:
             if notify_message is None:
@@ -1839,22 +1418,16 @@ class MaestroBot(discord.Client):
         try:
             home = await self._get_thread_home_channel(guild_id)
         except RuntimeError as e:
-            label = "pi_pers" if is_pi else "ca_persist"
-            await _notify(f"**{label} failed**\n{e}")
+            await _notify(f"**ca_persist failed**\n{e}")
             raise
 
-        if is_pi:
-            chat_id = new_pi_session_id()
-            cmd_label = "pi_pers"
-            agent_label = "pi"
-        else:
-            try:
-                chat_id = await self._create_chat_for_resolved(session_resolved)
-            except Exception as e:
-                await _notify(f"**ca_persist failed**\n{type(e).__name__}: {e}")
-                raise
-            cmd_label = "ca_persist"
-            agent_label = "Ollama" if session_resolved.is_ollama else "Cursor"
+        try:
+            chat_id = await self._create_chat_for_resolved(session_resolved)
+        except Exception as e:
+            await _notify(f"**ca_persist failed**\n{type(e).__name__}: {e}")
+            raise
+        cmd_label = "ca_persist"
+        agent_label = "Ollama" if session_resolved.is_ollama else "Cursor"
         catalog_host = project.host if project is not None else self.settings.local_host
         name = _thread_name(
             project_id, catalog_host, cursor_chat_id=chat_id, text=text
@@ -1913,15 +1486,10 @@ class MaestroBot(discord.Client):
                 except discord.HTTPException:
                     pass
 
-        ws_path = (
-            str(self.settings.pi_workspace)
-            if is_pi and self.settings.pi_workspace.is_dir()
-            else str(workspace)
-        )
         rec = SessionRecord(
             thread_id=thread.id,
             cursor_chat_id=chat_id,
-            workspace=ws_path,
+            workspace=str(workspace),
             project_id=project_id,
             host=catalog_host,
             owner_id=user.id,
@@ -1932,7 +1500,7 @@ class MaestroBot(discord.Client):
             thread_name=name,
             mentioned_issue_ids=extract_issue_ids(first_text) or None,
             agent=agent_kind,
-            cursor_model=session_model if not is_pi else CURSOR_MODEL_AUTO,
+            cursor_model=session_model,
         )
         self.sessions.upsert(rec)
 
@@ -1940,13 +1508,10 @@ class MaestroBot(discord.Client):
         if project is not None and not project.is_local_to(self.settings.local_host):
             remote_note = f" · remote `ssh {project.ssh_alias}`"
 
-        if is_pi:
-            resume_note = "Messages in the thread continue **pi** (`--session-id`)."
-        else:
-            resume_note = (
-                f"Messages in the thread continue {agent_label} (`--resume`) · "
-                f"{session_resolved.label} (`{session_model}`)."
-            )
+        resume_note = (
+            f"Messages in the thread continue {agent_label} (`--resume`) · "
+            f"{session_resolved.label} (`{session_model}`)."
+        )
         home_body = (
             f"**Maestro /{cmd_label}** · `{project_id}` · `{catalog_host}`{remote_note}\n"
             f"Thread: {thread.mention} · session bound ({agent_label} on `{self.settings.local_host}`).\n"
@@ -1967,10 +1532,9 @@ class MaestroBot(discord.Client):
 
         ready_bits = [
             f"Persistent session ready · project `{project_id}` · "
-            f"catalog host `{catalog_host}` · agent `{agent_kind}`"
+            f"catalog host `{catalog_host}` · agent `{agent_kind}`",
+            f"model {session_resolved.label} (`{session_model}`)",
         ]
-        if not is_pi:
-            ready_bits.append(f"model {session_resolved.label} (`{session_model}`)")
         ready_line = " · ".join(ready_bits) + "."
         if model_warning:
             ready_line += f"\n⚠ {model_warning}"
@@ -2082,7 +1646,15 @@ class MaestroBot(discord.Client):
         workspace = Path(rec.workspace)
         project = self.catalog.get(rec.project_id)
         user = self.get_user(rec.owner_id) or await self.fetch_user(rec.owner_id)
-        is_pi = (rec.agent or "cursor").casefold() == "pi"
+        if (rec.agent or "cursor").casefold() == "pi":
+            try:
+                await channel.send(
+                    "**`/pi` retired.** Close with `/thread_end`, then `/ca_persist` and "
+                    "`/ca_model` → `[Ollama] gemma4` or `[Ollama] qwen`."
+                )
+            except discord.HTTPException:
+                pass
+            return
 
         if not hasattr(self, "_rich_done"):
             self._rich_done = set()
@@ -2090,41 +1662,23 @@ class MaestroBot(discord.Client):
 
         out_dir = thread_outbound_dir(self.settings.state_dir, thread_id)
         try:
-            if is_pi:
-                await self._run_pi_core(
-                    text=text,
-                    user=user,
-                    source="thread-resume-pi",
-                    set_status=set_status,
-                    send_extra=send_extra,
-                    channel=channel,
-                    pi_session_id=rec.cursor_chat_id,
-                    append_system_prompt=inject,
-                    persist=True,
-                    workspace=workspace,
-                    project=project,
-                    project_id=rec.project_id,
-                    proc_slot=slot,
-                    outbound_dir=out_dir,
-                )
-            else:
-                await self._run_ca_core(
-                    text=text,
-                    user=user,
-                    source="thread-resume",
-                    set_status=set_status,
-                    send_extra=send_extra,
-                    channel=channel,
-                    resume_chat_id=rec.cursor_chat_id,
-                    inject_prompt_template=inject,
-                    persist=True,
-                    workspace=workspace,
-                    project=project,
-                    project_id=rec.project_id,
-                    proc_slot=slot,
-                    outbound_dir=out_dir,
-                    model=(rec.cursor_model or CURSOR_MODEL_AUTO),
-                )
+            await self._run_ca_core(
+                text=text,
+                user=user,
+                source="thread-resume",
+                set_status=set_status,
+                send_extra=send_extra,
+                channel=channel,
+                resume_chat_id=rec.cursor_chat_id,
+                inject_prompt_template=inject,
+                persist=True,
+                workspace=workspace,
+                project=project,
+                project_id=rec.project_id,
+                proc_slot=slot,
+                outbound_dir=out_dir,
+                model=(rec.cursor_model or CURSOR_MODEL_AUTO),
+            )
             self._rich_done.add(thread_id)
         except AgentCancelled:
             logger.info("persist resume stopped thread=%s agent=%s", thread_id, rec.agent)
@@ -2147,16 +1701,13 @@ class MaestroBot(discord.Client):
                 )
             else:
                 queue_note = "No pending queue — will **not** auto-continue."
-            if is_pi:
-                agent_name = "pi"
-            else:
-                agent_name = (
-                    "agent-local"
-                    if resolve_cursor_model(
-                        rec.cursor_model or CURSOR_MODEL_AUTO
-                    ).is_ollama
-                    else "cursor-agent"
-                )
+            agent_name = (
+                "agent-local"
+                if resolve_cursor_model(
+                    rec.cursor_model or CURSOR_MODEL_AUTO
+                ).is_ollama
+                else "cursor-agent"
+            )
             try:
                 await channel.send(
                     f"**Timed out** · {agent_name} stopped after the configured limit.\n"
@@ -2199,12 +1750,11 @@ class MaestroBot(discord.Client):
         rec = self.sessions.get_active(thread_id)
         if rec is None:
             return False
-        is_pi = (rec.agent or "cursor").casefold() == "pi"
+        if (rec.agent or "cursor").casefold() == "pi":
+            logger.info("rebind refused for retired pi thread=%s", thread_id)
+            return False
         try:
-            if is_pi:
-                chat_id = new_pi_session_id()
-            else:
-                chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
+            chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
         except Exception:
             logger.exception("rebind create-chat failed")
             return False
@@ -2308,7 +1858,7 @@ class MaestroBot(discord.Client):
                 backend=close_resolved.backend,
                 agent_local_bin=self.settings.agent_local_bin,
                 ollama_base_url=self.settings.ollama_base_url,
-                ollama_api_key=self.settings.pi_api_key,
+                ollama_api_key=self.settings.ollama_api_key,
             )
             parent = self.get_channel(rec.parent_channel_id)
             if not close_resolved.is_ollama:

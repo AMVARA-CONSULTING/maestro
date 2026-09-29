@@ -23,7 +23,6 @@ config.local.json
 
 # Host-bound prompts (fleet map / SSH inventory)
 prompts/ca-lu-zero.md
-prompts/pi-fleet-ops.md
 
 # Company / fiscal brand packs used by invoice & contract skills
 .cursor/skills/**/references/company-*.md

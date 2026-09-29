@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 NL_ALLOWED_COMMANDS: frozenset[str] = frozenset(
     {"ping", "help", "ca", "ca_persist", "list_projects", "restart_maestro"}
 )
-# /pi and /pi_pers are slash-only (never added here).
+# /pi and /pi_pers retired (Ollama via /ca_model + agent-local).
 
 
 _JSON_OBJ_RE = re.compile(r"\{[\s\S]*\}")

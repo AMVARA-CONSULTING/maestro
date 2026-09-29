@@ -59,15 +59,8 @@ class Settings:
     nl_commands: bool
     message_content_intent: bool
     nl_router_timeout: float
-    pi_enabled: bool = True
-    pi_bin: str | None = None
-    pi_provider: str = "ollama"
-    pi_model: str = "gemma4:latest"
-    pi_api_key: str = "ollama"
-    pi_timeout: float = 900.0
-    pi_workspace: Path = Path("/root")
-    pi_prompt_name: str = "pi-fleet-ops.md"
     ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_api_key: str = "ollama"
     ollama_tunnel_script: Path = Path("/root/scripts/ollama-tunnel.sh")
     redmine_url: str = ""
     redmine_api_key: str = ""
@@ -320,7 +313,13 @@ def load_settings(repo_root: Path | None = None) -> Settings:
 
     discord_cfg = raw.get("discord") or {}
     ca_cfg = raw.get("cursor_agent") or {}
+    # Prefer ``ollama``; fall back to legacy ``pi`` block (tunnel / base_url / api_key only).
+    ollama_cfg = raw.get("ollama") or {}
+    if not isinstance(ollama_cfg, dict):
+        ollama_cfg = {}
     pi_cfg = raw.get("pi") or {}
+    if not isinstance(pi_cfg, dict):
+        pi_cfg = {}
     host_cfg = raw.get("host") or {}
     nl_cfg = raw.get("nl") or {}
     default_timeout = float(ca_cfg.get("timeout_seconds") or 3600)
@@ -341,8 +340,6 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     # Soft wall only makes sense strictly below the hard wall.
     if soft_timeout > 0 and soft_timeout >= default_timeout:
         soft_timeout = 0.0
-    if not isinstance(pi_cfg, dict):
-        pi_cfg = {}
 
     token = os.environ.get("DISCORD_TOKEN", "").strip()
     if not token:
@@ -394,13 +391,9 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     discord_cfg_dict = discord_cfg if isinstance(discord_cfg, dict) else {}
     thread_home_channel_id = _load_thread_home_channel_id(discord_cfg_dict, homes)
 
-    pi_bin_raw = str(
-        os.environ.get("MAESTRO_PI_BIN") or pi_cfg.get("bin_path") or ""
-    ).strip()
-    pi_ws_raw = str(pi_cfg.get("workspace") or workspace)
-    pi_workspace = Path(pi_ws_raw).expanduser().resolve()
     tunnel_raw = str(
         os.environ.get("MAESTRO_OLLAMA_TUNNEL_SCRIPT")
+        or ollama_cfg.get("tunnel_script")
         or pi_cfg.get("tunnel_script")
         or "/root/scripts/ollama-tunnel.sh"
     )
@@ -449,30 +442,20 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         nl_commands=nl_commands,
         message_content_intent=message_content_intent,
         nl_router_timeout=nl_router_timeout,
-        pi_enabled=bool(pi_cfg.get("enabled", True)),
-        pi_bin=pi_bin_raw or None,
-        pi_provider=str(pi_cfg.get("provider") or "ollama").strip() or "ollama",
-        pi_model=str(
-            os.environ.get("MAESTRO_PI_MODEL")
-            or pi_cfg.get("model")
-            or "gemma4:latest"
-        ).strip()
-        or "gemma4:latest",
-        pi_api_key=str(pi_cfg.get("api_key") or "ollama").strip() or "ollama",
-        pi_timeout=float(
-            os.environ.get("MAESTRO_PI_TIMEOUT")
-            or pi_cfg.get("timeout_seconds")
-            or 900
-        ),
-        pi_workspace=pi_workspace,
-        pi_prompt_name=str(pi_cfg.get("prompt") or "pi-fleet-ops.md").strip()
-        or "pi-fleet-ops.md",
         ollama_base_url=str(
             os.environ.get("MAESTRO_OLLAMA_BASE_URL")
+            or ollama_cfg.get("base_url")
             or pi_cfg.get("ollama_base_url")
             or "http://127.0.0.1:11434"
         ).strip()
         or "http://127.0.0.1:11434",
+        ollama_api_key=str(
+            os.environ.get("MAESTRO_OLLAMA_API_KEY")
+            or ollama_cfg.get("api_key")
+            or pi_cfg.get("api_key")
+            or "ollama"
+        ).strip()
+        or "ollama",
         ollama_tunnel_script=Path(tunnel_raw).expanduser().resolve(),
         redmine_url=redmine_url,
         redmine_api_key=redmine_api_key,

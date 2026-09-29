@@ -38,14 +38,17 @@ from maestro.cursor_agent import (
     SOFT_WALL_CHECKPOINT_PROMPT,
     call_cursor_agent_session,
     create_cursor_chat,
+    resolve_agent_local_bin,
     write_rendered_prompt,
 )
 from maestro.cursor_models import (
     CURSOR_MODEL_AUTO,
-    CURSOR_MODEL_WHITELIST,
+    CURSOR_MODEL_LABELS,
+    ResolvedCursorModel,
     discord_cursor_model_choices,
     resolve_cursor_model,
 )
+from maestro.ollama_tunnel import ensure_ollama_reachable
 from maestro.discord_delivery import deliver_text, send_text
 from maestro.discord_interaction_errors import is_unknown_interaction_error
 from maestro.nl_router import (
@@ -108,8 +111,8 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/help` — This guide · `/ping` — latency
 • `/list_projects` `[host]` — catalog (`all` or omit = every host)
 • `/ca` `text` — one-shot (no thread; **Stop** on busy status; always **Auto**)
-• `/ca_persist` `text` `[model]` — thread + resume (`model` optional; whitelist; default Auto)
-• `/ca_model` `model` — **inside** cursor persist thread only: set model for later resumes
+• `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
+• `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
 • `/pi` `text` — one-shot pi + Ollama gemma4 (**slash only**, not NL)
 • `/pi_pers` `text` — thread + pi session resume (**slash only**, not NL)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca`/`/pi` uses the **Stop** button)
@@ -564,7 +567,7 @@ class MaestroBot(discord.Client):
         )
         @app_commands.describe(
             text="First prompt / task for the persisted session",
-            model="Optional cursor-agent model (whitelist; default Auto)",
+            model="Optional model ([Cursor]/[Ollama]; default Auto)",
         )
         @app_commands.choices(model=discord_cursor_model_choices())
         async def ca_persist_cmd(
@@ -579,10 +582,10 @@ class MaestroBot(discord.Client):
 
         @self.tree.command(
             name="ca_model",
-            description="Set cursor-agent model for this persist thread only",
+            description="Set model for this persist thread ([Cursor]/[Ollama])",
         )
         @app_commands.describe(
-            model="Pick a whitelist model id (shown as name · value)",
+            model="[Cursor] Auto/Opus or [Ollama] gemma4/qwen",
         )
         @app_commands.choices(model=discord_cursor_model_choices())
         async def ca_model_cmd(
@@ -700,6 +703,33 @@ class MaestroBot(discord.Client):
             logger.warning("could not deliver reply via channel: %s", e)
             return fallback_msg
 
+    async def _ensure_ollama_for_ca(self) -> tuple[bool, str]:
+        """Ensure Ollama is reachable (SSH tunnel). Return (ok, detail)."""
+        ok, tunnel_ran = await ensure_ollama_reachable(
+            base_url=self.settings.ollama_base_url,
+            tunnel_script=self.settings.ollama_tunnel_script,
+        )
+        if ok:
+            detail = "tunnel started" if tunnel_ran else "reachable"
+            return True, detail
+        return False, (
+            f"Ollama not reachable at `{self.settings.ollama_base_url}`. "
+            "Check `ollama-tunnel.sh` and amvara8."
+        )
+
+    async def _create_chat_for_resolved(
+        self, resolved: ResolvedCursorModel
+    ) -> str:
+        """Create a CLI chat id on the backend matching ``resolved``."""
+        if resolved.is_ollama:
+            ok, detail = await self._ensure_ollama_for_ca()
+            if not ok:
+                raise RuntimeError(detail)
+            bin_path = resolve_agent_local_bin(self.settings.agent_local_bin)
+        else:
+            bin_path = self.settings.cursor_agent_bin
+        return await create_cursor_chat(bin_path=bin_path)
+
     async def _run_ca_core(
         self,
         *,
@@ -736,27 +766,38 @@ class MaestroBot(discord.Client):
         resolved = resolve_cursor_model(
             model if model is not None else self.settings.cursor_agent_default_model
         )
-        model_id = resolved.model
+        choice_id = resolved.model
+        cli_model = resolved.cli_model
         if resolved.warning:
             logger.warning(
                 "/ca model fallback source=%s: %s", source, resolved.warning
             )
 
+        if resolved.is_ollama:
+            ok, detail = await self._ensure_ollama_for_ca()
+            if not ok:
+                await set_status(f"**Ollama unavailable**\n{detail}")
+                return
+
+        runner = "agent-local" if resolved.is_ollama else "cursor-agent"
         logger.info(
-            "/ca source=%s user=%s project=%s persist=%s resume=%s model=%s text_len=%s",
+            "/ca source=%s user=%s project=%s persist=%s resume=%s "
+            "backend=%s choice=%s cli_model=%s text_len=%s",
             source,
             user.id,
             project_id,
             persist,
             resume_chat_id or "-",
-            model_id,
+            resolved.backend,
+            choice_id,
+            cli_model,
             len(task),
         )
         bound = f" · `{project_id}`" if project_id != "none" else ""
         cat_host = project.host if project is not None else self.settings.local_host
         mode = "persist" if persist or resume_chat_id else "ca"
         headline = (
-            f"**Maestro /{mode}** · `{cat_host}`{bound} · `{model_id}` · cursor-agent"
+            f"**Maestro /{mode}** · `{cat_host}`{bound} · `{resolved.label}` · {runner}"
             f" (runner `{self.settings.local_host}`)"
         )
         beat = StatusHeartbeat(
@@ -790,9 +831,9 @@ class MaestroBot(discord.Client):
         result = None
         try:
             beat.update_detail(
-                f"Running cursor-agent ({project_id}) · `{model_id}`"
+                f"Running {runner} ({project_id}) · `{choice_id}`"
                 if project_id != "none"
-                else f"Running cursor-agent · `{model_id}`"
+                else f"Running {runner} · `{choice_id}`"
             )
             soft_s = float(self.settings.cursor_agent_soft_timeout)
             hard_s = float(self.settings.cursor_agent_timeout)
@@ -821,20 +862,24 @@ class MaestroBot(discord.Client):
                             prompt_path=prompt_path if current_inject else None,
                             state_dir=self.settings.state_dir,
                             user_request=current_task,
-                            model=model_id,
+                            model=cli_model,
                             session_context=session_ctx,
                             timeout_seconds=timeout_s,
                             resume_chat_id=resume_chat_id,
                             inject_prompt_template=current_inject,
                             proc_slot=proc_slot,
                             soft_wall=use_soft,
+                            backend=resolved.backend,
+                            agent_local_bin=self.settings.agent_local_bin,
+                            ollama_base_url=self.settings.ollama_base_url,
+                            ollama_api_key=self.settings.pi_api_key,
                         )
                         break
                     except SoftWallTimeout as e:
                         nudges += 1
                         if nudges > max_nudges:
                             raise TimeoutError(
-                                f"cursor-agent hard wall after {nudges} soft "
+                                f"{runner} hard wall after {nudges} soft "
                                 f"checkpoint(s) (soft={soft_s:.0f}s, hard={hard_s:.0f}s, "
                                 f"local chat {resume_chat_id})"
                             ) from e
@@ -888,17 +933,19 @@ class MaestroBot(discord.Client):
         if result is None:
             return
 
-        await self._maybe_alert_token_exhausted(
-            result,
-            guild_id=self._guild_id_from_channel(channel),
-        )
+        if not resolved.is_ollama:
+            await self._maybe_alert_token_exhausted(
+                result,
+                guild_id=self._guild_id_from_channel(channel),
+            )
 
         # Do not scrape agent replies for close-note issue ids (caused hub/exam fan-out).
         # Operator messages are tracked separately when they arrive.
 
         header = (
             f"**Maestro /{mode}** · `{self.settings.local_host}` · `{project_id}` · "
-            f"cursor-agent · chat `{result.session_id}` · exit {result.exit_code}\n\n"
+            f"{runner} · `{resolved.label}` · chat `{result.session_id}` · "
+            f"exit {result.exit_code}\n\n"
         )
         body = header + result.discord_text(secret_literals=self._secret_literals())
         parts = chunk_discord(body)
@@ -1586,14 +1633,49 @@ class MaestroBot(discord.Client):
                 ephemeral=True,
             )
             return
-        resolved = resolve_cursor_model(model)
         prev = (rec.cursor_model or CURSOR_MODEL_AUTO).strip() or CURSOR_MODEL_AUTO
+        prev_resolved = resolve_cursor_model(prev)
+        resolved = resolve_cursor_model(model)
         self.sessions.update_cursor_model(ch.id, resolved.model)
+
+        backend_switched = prev_resolved.backend != resolved.backend
+        new_chat_id = ""
+        if backend_switched and not resolved.warning:
+            try:
+                new_chat_id = await self._create_chat_for_resolved(resolved)
+                self.sessions.update_chat_id(ch.id, new_chat_id)
+            except Exception as e:
+                logger.exception("ca_model backend switch create-chat failed")
+                # Revert model so session stays consistent with chat id.
+                self.sessions.update_cursor_model(ch.id, prev)
+                await interaction.response.send_message(
+                    f"**Model change failed** (backend switch `{prev_resolved.backend}` → "
+                    f"`{resolved.backend}`)\n{type(e).__name__}: {e}\n"
+                    f"Kept previous model `{prev}`."
+                )
+                return
+
+        prev_label = CURSOR_MODEL_LABELS.get(prev, prev)
+        new_label = resolved.label
         bits = [
-            f"**cursor model** · `{prev}` → `{resolved.model}`",
+            f"**Model** · {prev_label} → {new_label}",
+            f"`{prev}` → `{resolved.model}`",
             "Applies to the **next** resume in this thread (in-flight run unchanged).",
-            f"Whitelist: {', '.join(f'`{m}`' for m in sorted(CURSOR_MODEL_WHITELIST))}",
         ]
+        if backend_switched and new_chat_id:
+            stamp = new_chat_id.replace("-", "")[:8]
+            bits.insert(
+                2,
+                (
+                    f"**Backend switch** · `{prev_resolved.backend}` → `{resolved.backend}` "
+                    f"(script notice, not LLM).\n"
+                    f"New chat `{stamp}` — resume continues on the new backend only."
+                ),
+            )
+        elif not backend_switched and resolved.is_ollama:
+            bits.append(
+                f"Ollama tag: `{resolved.cli_model}` (same chat / backend)."
+            )
         if resolved.warning:
             bits.insert(1, f"⚠ {resolved.warning}")
         await interaction.response.send_message("\n".join(bits))
@@ -1728,12 +1810,13 @@ class MaestroBot(discord.Client):
         is_pi = agent_kind == "pi"
 
         model_warning: str | None = None
+        session_resolved = resolve_cursor_model(CURSOR_MODEL_AUTO)
         if is_pi:
             session_model = CURSOR_MODEL_AUTO
         else:
-            resolved = resolve_cursor_model(cursor_model)
-            session_model = resolved.model
-            model_warning = resolved.warning
+            session_resolved = resolve_cursor_model(cursor_model)
+            session_model = session_resolved.model
+            model_warning = session_resolved.warning
 
         async def _notify(content: str) -> None:
             if notify_message is None:
@@ -1765,10 +1848,13 @@ class MaestroBot(discord.Client):
             cmd_label = "pi_pers"
             agent_label = "pi"
         else:
-            chat_id = await create_cursor_chat(bin_path=self.settings.cursor_agent_bin)
+            try:
+                chat_id = await self._create_chat_for_resolved(session_resolved)
+            except Exception as e:
+                await _notify(f"**ca_persist failed**\n{type(e).__name__}: {e}")
+                raise
             cmd_label = "ca_persist"
-            agent_label = "Cursor"
-
+            agent_label = "Ollama" if session_resolved.is_ollama else "Cursor"
         catalog_host = project.host if project is not None else self.settings.local_host
         name = _thread_name(
             project_id, catalog_host, cursor_chat_id=chat_id, text=text
@@ -1854,14 +1940,13 @@ class MaestroBot(discord.Client):
         if project is not None and not project.is_local_to(self.settings.local_host):
             remote_note = f" · remote `ssh {project.ssh_alias}`"
 
-        resume_note = (
-            "Messages in the thread continue **pi** (`--session-id`)."
-            if is_pi
-            else (
-                f"Messages in the thread continue Cursor (`--resume`) · "
-                f"model `{session_model}`."
+        if is_pi:
+            resume_note = "Messages in the thread continue **pi** (`--session-id`)."
+        else:
+            resume_note = (
+                f"Messages in the thread continue {agent_label} (`--resume`) · "
+                f"{session_resolved.label} (`{session_model}`)."
             )
-        )
         home_body = (
             f"**Maestro /{cmd_label}** · `{project_id}` · `{catalog_host}`{remote_note}\n"
             f"Thread: {thread.mention} · session bound ({agent_label} on `{self.settings.local_host}`).\n"
@@ -1885,13 +1970,14 @@ class MaestroBot(discord.Client):
             f"catalog host `{catalog_host}` · agent `{agent_kind}`"
         ]
         if not is_pi:
-            ready_bits.append(f"cursor model `{session_model}`")
+            ready_bits.append(f"model {session_resolved.label} (`{session_model}`)")
         ready_line = " · ".join(ready_bits) + "."
         if model_warning:
             ready_line += f"\n⚠ {model_warning}"
         await thread.send(
             f"{ready_line}\n"
-            f"Start prompts with **@Maestro**. `/ca_model` changes this thread's model · "
+            f"Start prompts with **@Maestro**. `/ca_model` changes this thread's model "
+            f"(Cursor↔Ollama hot-swap OK) · "
             f"`/stop_ca` stops the current run · `/thread_end` destroys this thread."
         )
         await self._post_original_msg(thread, text.strip())
@@ -2061,7 +2147,16 @@ class MaestroBot(discord.Client):
                 )
             else:
                 queue_note = "No pending queue — will **not** auto-continue."
-            agent_name = "pi" if is_pi else "cursor-agent"
+            if is_pi:
+                agent_name = "pi"
+            else:
+                agent_name = (
+                    "agent-local"
+                    if resolve_cursor_model(
+                        rec.cursor_model or CURSOR_MODEL_AUTO
+                    ).is_ollama
+                    else "cursor-agent"
+                )
             try:
                 await channel.send(
                     f"**Timed out** · {agent_name} stopped after the configured limit.\n"
@@ -2190,37 +2285,60 @@ class MaestroBot(discord.Client):
             last = self._last_thread_text.get(rec.thread_id, "")
             if last.strip():
                 prompt_parts.extend(["", "### Last operator turn", "", last.strip()[:2000]])
+        close_resolved = resolve_cursor_model(rec.cursor_model or CURSOR_MODEL_AUTO)
         try:
+            if close_resolved.is_ollama:
+                ok, detail = await self._ensure_ollama_for_ca()
+                if not ok:
+                    raise RuntimeError(detail)
             result = await call_cursor_agent_session(
                 bin_path=self.settings.cursor_agent_bin,
                 workspace=workspace,
                 prompt_path=None,
                 state_dir=self.settings.state_dir,
                 user_request="\n".join(prompt_parts),
-                model=CURSOR_MODEL_AUTO,
+                model=(
+                    close_resolved.cli_model
+                    if close_resolved.is_ollama
+                    else CURSOR_MODEL_AUTO
+                ),
                 timeout_seconds=_CLOSE_SUMMARY_TIMEOUT,
                 resume_chat_id=rec.cursor_chat_id,
                 inject_prompt_template=False,
+                backend=close_resolved.backend,
+                agent_local_bin=self.settings.agent_local_bin,
+                ollama_base_url=self.settings.ollama_base_url,
+                ollama_api_key=self.settings.pi_api_key,
             )
             parent = self.get_channel(rec.parent_channel_id)
-            await self._maybe_alert_token_exhausted(
-                result,
-                guild_id=self._guild_id_from_channel(parent) if parent else None,
-            )
+            if not close_resolved.is_ollama:
+                await self._maybe_alert_token_exhausted(
+                    result,
+                    guild_id=self._guild_id_from_channel(parent) if parent else None,
+                )
             body = result.discord_text(secret_literals=self._secret_literals()).strip()
             if body:
                 return body[:1800]
         except Exception:
-            logger.exception("close summary cursor-agent failed thread=%s", rec.thread_id)
-        # Fallback without LLM
+            logger.exception(
+                "close summary agent failed thread=%s backend=%s",
+                rec.thread_id,
+                close_resolved.backend,
+            )
+        # Fallback without LLM (script)
         bits = [
             f"Project `{rec.project_id}` on `{rec.host}`.",
             f"Thread: {rec.thread_name or rec.thread_id}.",
+            f"Model: `{rec.cursor_model or CURSOR_MODEL_AUTO}` "
+            f"({close_resolved.backend}).",
         ]
         if transcript:
-            bits.append("Could not LLM-summarize; see thread history before deletion.")
+            bits.append(
+                "Could not LLM-summarize; see thread history before deletion."
+            )
+        else:
+            bits.append("No transcript collected before delete.")
         return "\n".join(f"- {b}" for b in bits)
-
     async def _post_close_summary(self, rec: SessionRecord, summary: str) -> None:
         parent = self.get_channel(rec.parent_channel_id)
         if parent is None:

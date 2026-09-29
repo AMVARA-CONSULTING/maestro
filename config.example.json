@@ -22,6 +22,7 @@
   "cursor_agent": {
     "enabled": true,
     "bin_path": "/usr/local/bin/cursor-agent",
+    "agent_local_bin": "/usr/local/bin/agent-local",
     "timeout_seconds": 3600,
     "soft_timeout_seconds": 1500,
     "soft_max_nudges": 2,

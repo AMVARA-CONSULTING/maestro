@@ -45,6 +45,7 @@ class Settings:
     allowed_user_ids: frozenset[int]
     timezone: str
     cursor_agent_bin: str
+    agent_local_bin: str
     cursor_agent_timeout: float
     cursor_agent_soft_timeout: float
     cursor_agent_soft_max_nudges: int
@@ -422,6 +423,11 @@ def load_settings(repo_root: Path | None = None) -> Settings:
             os.environ.get("CURSOR_AGENT_BIN")
             or ca_cfg.get("bin_path")
             or "/root/.local/bin/cursor-agent"
+        ),
+        agent_local_bin=str(
+            os.environ.get("CURSOR_AGENT_LOCAL_BIN")
+            or ca_cfg.get("agent_local_bin")
+            or "/root/.local/bin/agent-local"
         ),
         cursor_agent_timeout=default_timeout,
         cursor_agent_soft_timeout=soft_timeout,

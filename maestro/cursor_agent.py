@@ -142,6 +142,41 @@ def resolve_cursor_agent_bin(bin_path: str) -> str:
     raise RuntimeError("cursor-agent not found on PATH")
 
 
+def resolve_agent_local_bin(bin_path: str = "") -> str:
+    """Resolve Cursor ``agent-local`` (agent-cli-local) for Ollama / OpenAI-compat."""
+    env_bin = os.environ.get("CURSOR_AGENT_LOCAL_BIN", "").strip()
+    if env_bin:
+        p = Path(env_bin).expanduser()
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p.resolve())
+        raise RuntimeError(f"CURSOR_AGENT_LOCAL_BIN is not executable: {p}")
+
+    if bin_path.strip():
+        p = Path(bin_path).expanduser()
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p.resolve())
+        raise RuntimeError(f"agent_local.bin_path is not executable: {p}")
+
+    found = shutil.which("agent-local") or shutil.which("cursor-agent-local")
+    if found:
+        return found
+    local = Path.home() / ".local" / "bin" / "agent-local"
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local.resolve())
+    raise RuntimeError(
+        "agent-local not found on PATH (install agent-cli-local package)"
+    )
+
+
+def _ollama_openai_base_url(base_url: str) -> str:
+    root = (base_url or "").rstrip("/")
+    if not root:
+        return "http://127.0.0.1:11434/v1"
+    if root.endswith("/v1"):
+        return root
+    return f"{root}/v1"
+
+
 def render_prompt_template(path: Path, **replacements: str) -> str:
     text = path.read_text(encoding="utf-8")
     for key, val in replacements.items():
@@ -217,6 +252,10 @@ async def call_cursor_agent_session(
     inject_prompt_template: bool = True,
     proc_slot: AgentProcSlot | None = None,
     soft_wall: bool = False,
+    backend: str = "cursor",
+    agent_local_bin: str = "",
+    ollama_base_url: str = "http://127.0.0.1:11434",
+    ollama_api_key: str = "ollama",
 ) -> CursorAgentResult:
     if not user_request.strip():
         raise ValueError("user_request must not be empty")
@@ -226,7 +265,14 @@ async def call_cursor_agent_session(
     if not model_id:
         raise ValueError("model must be a non-empty cursor-agent model id")
 
-    binary = resolve_cursor_agent_bin(bin_path)
+    backend_id = (backend or "cursor").strip().casefold() or "cursor"
+    use_ollama = backend_id == "ollama"
+    if use_ollama:
+        binary = resolve_agent_local_bin(agent_local_bin)
+        runner_name = "agent-local"
+    else:
+        binary = resolve_cursor_agent_bin(bin_path)
+        runner_name = "cursor-agent"
     local_id = uuid4().hex[:12]
     chat_label = resume_chat_id or local_id
     started = datetime.now(timezone.utc)
@@ -234,7 +280,7 @@ async def call_cursor_agent_session(
         proc_slot.local_id = local_id
         if proc_slot.cancelled:
             raise AgentCancelled(
-                f"cursor-agent cancelled before start (local {local_id}, chat {chat_label})"
+                f"{runner_name} cancelled before start (local {local_id}, chat {chat_label})"
             )
 
     if inject_prompt_template:
@@ -257,16 +303,19 @@ async def call_cursor_agent_session(
     log_dir.mkdir(parents=True, exist_ok=True)
     stamp = started.strftime("%Y%m%dT%H%M%SZ")
     run_log = log_dir / f"{stamp}-{local_id}.log"
+    openai_base = _ollama_openai_base_url(ollama_base_url) if use_ollama else ""
     run_log.write_text(
         "\n".join(
             [
                 f"session_id={local_id}",
                 f"resume_chat_id={resume_chat_id or ''}",
+                f"backend={backend_id}",
                 f"model={model_id}",
                 f"started_utc={started.isoformat()}",
                 f"workspace={workspace}",
                 f"prompt={prompt_path}",
                 f"binary={binary}",
+                f"ollama_base_url={openai_base}",
                 "",
                 "=== prompt ===",
                 full_prompt,
@@ -278,20 +327,31 @@ async def call_cursor_agent_session(
 
     # Always pass --model (even Auto) so the CLI sticky default cannot leak across runs.
     cmd = [binary, "--yolo", "--print", "--trust", "--model", model_id]
+    if use_ollama:
+        cmd.extend(
+            [
+                "--authless",
+                "--base-url",
+                openai_base,
+                "--local-agent-api-key",
+                (ollama_api_key or "ollama").strip() or "ollama",
+            ]
+        )
     if resume_chat_id:
         cmd.extend(["--resume", resume_chat_id])
     cmd.extend(["--workspace", str(workspace), full_prompt])
     logger.info(
-        "cursor-agent local=%s resume=%s model=%s workspace=%s",
+        "%s local=%s backend=%s resume=%s model=%s workspace=%s",
+        runner_name,
         local_id,
+        backend_id,
         resume_chat_id or "-",
         model_id,
         workspace,
     )
-
     if proc_slot is not None and proc_slot.cancelled:
         raise AgentCancelled(
-            f"cursor-agent cancelled before start (local {local_id}, chat {chat_label})"
+            f"{runner_name} cancelled before start (local {local_id}, chat {chat_label})"
         )
 
     proc = await asyncio.create_subprocess_exec(
@@ -312,7 +372,7 @@ async def call_cursor_agent_session(
             except Exception:
                 pass
             raise AgentCancelled(
-                f"cursor-agent cancelled at start (local {local_id}, chat {chat_label})"
+                f"{runner_name} cancelled at start (local {local_id}, chat {chat_label})"
             )
 
     stdout_b = b""
@@ -329,7 +389,7 @@ async def call_cursor_agent_session(
             except Exception:
                 pass
             msg = (
-                f"cursor-agent timed out after {timeout_seconds}s "
+                f"{runner_name} timed out after {timeout_seconds}s "
                 f"(local {local_id}, chat {chat_label})"
             )
             if soft_wall:
@@ -352,13 +412,14 @@ async def call_cursor_agent_session(
             fp.write("cancelled=1\n")
             fp.write(f"duration_seconds={duration:.1f}\n")
         logger.info(
-            "cursor-agent local=%s resume=%s cancelled duration=%.1fs",
+            "%s local=%s resume=%s cancelled duration=%.1fs",
+            runner_name,
             local_id,
             resume_chat_id or "-",
             duration,
         )
         raise AgentCancelled(
-            f"cursor-agent stopped (local {local_id}, chat {chat_label})"
+            f"{runner_name} stopped (local {local_id}, chat {chat_label})"
         )
 
     duration = (datetime.now(timezone.utc) - started).total_seconds()
@@ -376,7 +437,8 @@ async def call_cursor_agent_session(
         fp.write("\n")
 
     logger.info(
-        "cursor-agent local=%s resume=%s exit=%s duration=%.1fs",
+        "%s local=%s resume=%s exit=%s duration=%.1fs",
+        runner_name,
         local_id,
         resume_chat_id or "-",
         exit_code,

@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Redmine 7 on amvara3 (cutover complete)",
+    "locale": "en",
+    "output": "redmine7-cutover.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "live-path",
+        "label": "Live HTTPS path",
+        "focus": ["users", "dns", "haproxy", "redmine7", "pg14"],
+        "note": "Public traffic reaches Redmine 7 through HAProxy on amvara3."
+      },
+      {
+        "id": "data-plane",
+        "label": "Data and files",
+        "focus": ["redmine7", "pg14", "files"],
+        "note": "Application state and attachment files stay on amvara3 bind mounts."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "users",
+      "type": "external",
+      "label": "Users / bots",
+      "sublabel": "Browser / API",
+      "pos": [40, 280],
+      "size": [140, 64]
+    },
+    {
+      "id": "dns",
+      "type": "cloud",
+      "label": "DNS (Joker)",
+      "sublabel": "redmine.amvara.de",
+      "pos": [240, 280],
+      "size": [150, 64],
+      "tag": "A → 157.90.66.148"
+    },
+    {
+      "id": "haproxy",
+      "type": "security",
+      "label": "HAProxy",
+      "sublabel": "amvara3 · TLS :443",
+      "pos": [460, 280],
+      "size": [150, 64],
+      "tag": "LE cert"
+    },
+    {
+      "id": "redmine7",
+      "type": "backend",
+      "label": "redmine7_node",
+      "sublabel": "Redmine 7.0.1 · :3001",
+      "pos": [680, 280],
+      "size": [160, 64],
+      "tag": "Opale 1.7.0"
+    },
+    {
+      "id": "pg14",
+      "type": "database",
+      "label": "redmine7_postgres",
+      "sublabel": "PostgreSQL 14",
+      "pos": [910, 280],
+      "size": [160, 64]
+    },
+    {
+      "id": "files",
+      "type": "cloud",
+      "label": "Attachments",
+      "sublabel": "redmine7/files · ~5GB",
+      "pos": [680, 450],
+      "size": [160, 60],
+      "tag": "~5.0 GB"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "amvara3",
+      "wraps": ["haproxy", "redmine7", "pg14", "files"],
+      "pad": 24
+    },
+    {
+      "kind": "security-group",
+      "label": "app network · localhost",
+      "wraps": ["redmine7", "pg14"],
+      "pad": 14
+    }
+  ],
+  "connections": [
+    {
+      "from": "users",
+      "to": "dns",
+      "label": "resolve",
+      "variant": "emphasis"
+    },
+    {
+      "from": "dns",
+      "to": "haproxy",
+      "label": "HTTPS :443",
+      "variant": "emphasis"
+    },
+    {
+      "from": "haproxy",
+      "to": "redmine7",
+      "label": "HTTP :3001",
+      "variant": "emphasis",
+      "labelAt": [645, 360]
+    },
+    {
+      "from": "redmine7",
+      "to": "pg14",
+      "label": "SQL"
+    },
+    {
+      "from": "redmine7",
+      "to": "files",
+      "label": "bind mount",
+      "route": "orthogonal-v"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Live stack",
+      "items": [
+        "Redmine 7.0.1 + PostgreSQL 14 on amvara3",
+        "Theme Opale 1.7.0; CRM/Invoices not installed",
+        "Tracked in ticket #8204"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Edge",
+      "items": [
+        "DNS A → amvara3 157.90.66.148",
+        "HAProxy TLS with Let's Encrypt",
+        "Public host redmine.amvara.de"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Data",
+      "items": [
+        "DB in redmine7_postgres (PostgreSQL 14)",
+        "Attachments under /home/data/redmine7/files",
+        "App listens on 127.0.0.1:3001 only"
+      ]
+    }
+  ]
+}

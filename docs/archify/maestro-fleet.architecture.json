@@ -1,0 +1,234 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Maestro fleet hosts",
+    "quality_profile": "showcase",
+    "viewBox": [1180, 660],
+    "views": [
+      {
+        "id": "lu-mesh",
+        "label": "Lu mesh",
+        "focus": ["lu-zero", "lu-one", "lu-oracle"],
+        "note": "Maestro home on lu-zero; live Minecraft on lu-one; Oracle ops on lu-oracle."
+      },
+      {
+        "id": "amvara-hub",
+        "label": "Amvara hub path",
+        "focus": ["lu-zero", "amvara2", "amvara3"],
+        "note": "Primary Amvara path: hub on amvara2; Redmine live on amvara3 via local HAProxy."
+      },
+      {
+        "id": "amvara-edge",
+        "label": "Amvara edge hosts",
+        "focus": ["lu-zero", "amvara4", "amvara6", "amvara8", "amvara9", "amvara10"],
+        "note": "Bridge, browser lab, GPU/AI, POS, and KM0 OpenCloud — each its own catalog host."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "lu-zero",
+      "type": "backend",
+      "label": "lu-zero",
+      "sublabel": "Maestro home",
+      "pos": [40, 260],
+      "size": [136, 60],
+      "tag": "catalog hub"
+    },
+    {
+      "id": "lu-one",
+      "type": "cloud",
+      "label": "lu-one",
+      "sublabel": "Withered Nexus",
+      "pos": [40, 100],
+      "size": [136, 56]
+    },
+    {
+      "id": "lu-oracle",
+      "type": "cloud",
+      "label": "lu-oracle",
+      "sublabel": "Oracle VM · ops",
+      "pos": [40, 420],
+      "size": [136, 56]
+    },
+    {
+      "id": "amvara2",
+      "type": "cloud",
+      "label": "amvara2",
+      "sublabel": "hub · GitLab · CDP",
+      "pos": [300, 260],
+      "size": [144, 60]
+    },
+    {
+      "id": "amvara3",
+      "type": "database",
+      "label": "amvara3",
+      "sublabel": "Redmine · HAProxy",
+      "pos": [540, 260],
+      "size": [144, 60]
+    },
+    {
+      "id": "amvara4",
+      "type": "security",
+      "label": "amvara4",
+      "sublabel": "SSH bridge · Ultron",
+      "pos": [780, 100],
+      "size": [144, 60]
+    },
+    {
+      "id": "amvara6",
+      "type": "cloud",
+      "label": "amvara6",
+      "sublabel": "Selenium Chrome",
+      "pos": [540, 100],
+      "size": [144, 56]
+    },
+    {
+      "id": "amvara8",
+      "type": "cloud",
+      "label": "amvara8",
+      "sublabel": "Ollama · GPU",
+      "pos": [300, 100],
+      "size": [144, 56]
+    },
+    {
+      "id": "amvara9",
+      "type": "backend",
+      "label": "amvara9",
+      "sublabel": "Satisfecho POS",
+      "pos": [300, 420],
+      "size": [144, 56]
+    },
+    {
+      "id": "amvara10",
+      "type": "cloud",
+      "label": "amvara10",
+      "sublabel": "KM0 · OpenCloud",
+      "pos": [540, 420],
+      "size": [144, 56]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Lu mesh",
+      "wraps": ["lu-zero", "lu-one", "lu-oracle"]
+    },
+    {
+      "kind": "region",
+      "label": "Amvara fleet",
+      "wraps": ["amvara2", "amvara3", "amvara4", "amvara6", "amvara8", "amvara9", "amvara10"]
+    },
+    {
+      "kind": "security-group",
+      "label": "Maestro home",
+      "wraps": ["lu-zero"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "zero-amvara2",
+      "from": "lu-zero",
+      "to": "amvara2",
+      "label": "SSH",
+      "variant": "emphasis"
+    },
+    {
+      "id": "amvara2-amvara3",
+      "from": "amvara2",
+      "to": "amvara3",
+      "label": "SSH / fleet",
+      "variant": "dashed"
+    },
+    {
+      "id": "zero-lu-one",
+      "from": "lu-zero",
+      "to": "lu-one",
+      "label": "SSH",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelAt": [108, 190]
+    },
+    {
+      "id": "zero-lu-oracle",
+      "from": "lu-zero",
+      "to": "lu-oracle",
+      "label": "SSH",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [108, 380]
+    },
+    {
+      "id": "zero-amvara8",
+      "from": "lu-zero",
+      "to": "amvara8",
+      "label": "SSH",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "zero-amvara6",
+      "from": "lu-zero",
+      "to": "amvara6",
+      "label": "SSH",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "zero-amvara4",
+      "from": "lu-zero",
+      "to": "amvara4",
+      "label": "SSH bridge",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "zero-amvara9",
+      "from": "lu-zero",
+      "to": "amvara9",
+      "label": "SSH",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "zero-amvara10",
+      "from": "lu-zero",
+      "to": "amvara10",
+      "label": "SSH",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Catalog hosts",
+      "items": [
+        "Ten hosts — each node is one SSH target",
+        "lu-zero runs Maestro; cursor-agent starts here"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Reach",
+      "items": [
+        "Direct SSH from lu-zero to every peer",
+        "Redmine on amvara3 (redmine.amvara.de); amvara4 bridge hop"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Roles",
+      "items": [
+        "Lu mesh: webs, bots, live Minecraft, Oracle ops",
+        "Amvara: hub, tracker, browser, GPU, POS, OpenCloud"
+      ]
+    }
+  ]
+}

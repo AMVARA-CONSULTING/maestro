@@ -1,0 +1,278 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Maestro · skills y herramientas",
+    "quality_profile": "showcase",
+    "viewBox": [1180, 720],
+    "views": [
+      {
+        "id": "ops",
+        "label": "Ops y flota",
+        "focus": ["cursor", "archify", "browser", "redmine", "opencloud", "autoagents"],
+        "note": "Mapas, browser CDP, notas Redmine, hangar OpenCloud y bucles autoagents."
+      },
+      {
+        "id": "creative",
+        "label": "Video y media",
+        "focus": ["cursor", "hyperframes", "media", "brag"],
+        "note": "Familia HyperFrames, media-use y brag / brag-slim para vídeos de lanzamiento."
+      },
+      {
+        "id": "docs",
+        "label": "Docs y contratos",
+        "focus": ["cursor", "typst", "guardrails"],
+        "note": "Pipeline Typst (factura, contrato, review) con barreras de seguridad."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "cursor",
+      "type": "backend",
+      "label": "cursor-agent",
+      "sublabel": "/ca · lu-zero",
+      "pos": [480, 300],
+      "size": [160, 64],
+      "tag": "hub"
+    },
+    {
+      "id": "archify",
+      "type": "backend",
+      "label": "archify",
+      "sublabel": "mapas HTML",
+      "pos": [40, 300],
+      "size": [140, 60]
+    },
+    {
+      "id": "browser",
+      "type": "cloud",
+      "label": "browser-tools",
+      "sublabel": "chrome-mcp · selenium",
+      "pos": [220, 120],
+      "size": [160, 60]
+    },
+    {
+      "id": "redmine",
+      "type": "external",
+      "label": "redmine-notes",
+      "sublabel": "MaestroBot · Textile",
+      "pos": [220, 480],
+      "size": [160, 60]
+    },
+    {
+      "id": "opencloud",
+      "type": "cloud",
+      "label": "opencloud-space",
+      "sublabel": "Maestro Space",
+      "pos": [40, 480],
+      "size": [140, 60]
+    },
+    {
+      "id": "autoagents",
+      "type": "backend",
+      "label": "autoagents",
+      "sublabel": "tasks · loop",
+      "pos": [40, 120],
+      "size": [140, 60]
+    },
+    {
+      "id": "hyperframes",
+      "type": "frontend",
+      "label": "hyperframes",
+      "sublabel": "8 skills · video",
+      "pos": [760, 120],
+      "size": [160, 60],
+      "tag": "nuevo"
+    },
+    {
+      "id": "media",
+      "type": "cloud",
+      "label": "media-use",
+      "sublabel": "BGM · TTS · assets",
+      "pos": [980, 120],
+      "size": [150, 60],
+      "tag": "nuevo"
+    },
+    {
+      "id": "brag",
+      "type": "frontend",
+      "label": "brag / brag-slim",
+      "sublabel": "launch video",
+      "pos": [980, 300],
+      "size": [150, 60],
+      "tag": "nuevo"
+    },
+    {
+      "id": "typst",
+      "type": "backend",
+      "label": "typst-document",
+      "sublabel": "invoice · contract",
+      "pos": [760, 480],
+      "size": [160, 60],
+      "tag": "nuevo"
+    },
+    {
+      "id": "guardrails",
+      "type": "security",
+      "label": "Guardrails",
+      "sublabel": "secrets · datos · idioma",
+      "pos": [980, 480],
+      "size": [150, 60]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Ops flota",
+      "wraps": ["archify", "browser", "redmine", "opencloud", "autoagents"]
+    },
+    {
+      "kind": "region",
+      "label": "Creative media",
+      "wraps": ["hyperframes", "media", "brag"]
+    },
+    {
+      "kind": "region",
+      "label": "Docs PDF",
+      "wraps": ["typst", "guardrails"]
+    },
+    {
+      "kind": "security-group",
+      "label": "sesión /ca",
+      "wraps": ["cursor"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-archify",
+      "from": "cursor",
+      "to": "archify",
+      "label": "deliver mapa",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-browser",
+      "from": "cursor",
+      "to": "browser",
+      "label": "MCP CDP",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "c-autoagents",
+      "from": "cursor",
+      "to": "autoagents",
+      "label": "task loop",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "right"
+    },
+    {
+      "id": "c-redmine",
+      "from": "cursor",
+      "to": "redmine",
+      "label": "journal",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c-opencloud",
+      "from": "cursor",
+      "to": "opencloud",
+      "label": "WebDAV",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "right"
+    },
+    {
+      "id": "c-hyper",
+      "from": "cursor",
+      "to": "hyperframes",
+      "label": "composición",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "hyper-media",
+      "from": "hyperframes",
+      "to": "media",
+      "label": "resolve assets",
+      "labelAt": [950, 194]
+    },
+    {
+      "id": "c-brag",
+      "from": "cursor",
+      "to": "brag",
+      "label": "launch clip",
+      "fromSide": "right",
+      "toSide": "left",
+      "labelAt": [664, 296]
+    },
+    {
+      "id": "media-brag",
+      "from": "media",
+      "to": "brag",
+      "label": "feed",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [1055, 194]
+    },
+    {
+      "id": "c-typst",
+      "from": "cursor",
+      "to": "typst",
+      "label": "PDF brand",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "c-guard",
+      "from": "cursor",
+      "to": "guardrails",
+      "label": "siempre",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "typst-guard",
+      "from": "typst",
+      "to": "guardrails",
+      "label": "sin secretos",
+      "variant": "dashed",
+      "labelAt": [950, 554]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Inventario",
+      "items": [
+        "26 skills en Maestro .cursor/skills",
+        "HyperFrames: 8 skills + media-use + product-launch-video"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Nuevas familias",
+      "items": [
+        "Video: hyperframes · brag · brag-slim",
+        "PDF: typst-document · invoice · contract (-generator/-review)"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Herramientas runtime",
+      "items": [
+        "MCP chrome (amvara2); selenium en amvara6",
+        "OpenCloud hangar; Redmine MaestroBot; Archify CLI"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,233 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Maestro · cursor-agent vs agent-local",
+    "quality_profile": "showcase",
+    "viewBox": [1180, 680],
+    "views": [
+      {
+        "id": "cloud-path",
+        "label": "Cloud Cursor path",
+        "focus": ["discord", "maestro", "router", "cursor-agent", "cursor-api"],
+        "note": "Default /ca path: cursor-agent talks to api2.cursor.sh (auto, Opus, …)."
+      },
+      {
+        "id": "local-path",
+        "label": "Local Ollama path",
+        "focus": ["discord", "maestro", "router", "agent-local", "ollama"],
+        "note": "When /ca_model picks an Ollama alias, Maestro spawns agent-local (agent-cli-local)."
+      },
+      {
+        "id": "shared",
+        "label": "Shared home",
+        "focus": ["maestro", "router", "workspace"],
+        "note": "Both runners always execute on lu-zero with --print --workspace."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "discord",
+      "type": "external",
+      "label": "Discord",
+      "sublabel": "/ca · /ca_model",
+      "pos": [40, 280],
+      "size": [140, 60],
+      "brand": "discord"
+    },
+    {
+      "id": "maestro",
+      "type": "backend",
+      "label": "Maestro",
+      "sublabel": "bot · lu-zero",
+      "pos": [250, 280],
+      "size": [150, 64],
+      "tag": "v0.5.6"
+    },
+    {
+      "id": "router",
+      "type": "messagebus",
+      "label": "Model router",
+      "sublabel": "is_ollama?",
+      "pos": [480, 280],
+      "size": [150, 64],
+      "tag": "pick runner"
+    },
+    {
+      "id": "workspace",
+      "type": "database",
+      "label": "Workspace",
+      "sublabel": "catalog path · SSH",
+      "pos": [250, 460],
+      "size": [150, 60]
+    },
+    {
+      "id": "cursor-agent",
+      "type": "backend",
+      "label": "cursor-agent",
+      "sublabel": "~/.local/bin",
+      "pos": [740, 140],
+      "size": [160, 60],
+      "tag": "cloud"
+    },
+    {
+      "id": "agent-local",
+      "type": "backend",
+      "label": "agent-local",
+      "sublabel": "agent-cli-local",
+      "pos": [740, 420],
+      "size": [160, 60],
+      "tag": "local"
+    },
+    {
+      "id": "cursor-api",
+      "type": "cloud",
+      "label": "Cursor API",
+      "sublabel": "api2.cursor.sh",
+      "pos": [980, 140],
+      "size": [150, 60]
+    },
+    {
+      "id": "ollama",
+      "type": "cloud",
+      "label": "Ollama",
+      "sublabel": "127.0.0.1:11434/v1",
+      "pos": [980, 420],
+      "size": [150, 60]
+    },
+    {
+      "id": "models-cloud",
+      "type": "external",
+      "label": "Cloud models",
+      "sublabel": "auto · opus · …",
+      "pos": [740, 40],
+      "size": [160, 56]
+    },
+    {
+      "id": "models-local",
+      "type": "external",
+      "label": "Ollama aliases",
+      "sublabel": "gemma4 · qwen",
+      "pos": [740, 540],
+      "size": [160, 56]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "lu-zero · always",
+      "wraps": ["maestro", "router", "cursor-agent", "agent-local", "workspace"]
+    },
+    {
+      "kind": "region",
+      "label": "Cloud Cursor",
+      "wraps": ["cursor-agent", "cursor-api", "models-cloud"]
+    },
+    {
+      "kind": "region",
+      "label": "Local OpenAI-compat",
+      "wraps": ["agent-local", "ollama", "models-local"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "discord-maestro",
+      "from": "discord",
+      "to": "maestro",
+      "label": "/ca request",
+      "variant": "emphasis"
+    },
+    {
+      "id": "maestro-router",
+      "from": "maestro",
+      "to": "router",
+      "label": "resolve model",
+      "variant": "emphasis"
+    },
+    {
+      "id": "maestro-ws",
+      "from": "maestro",
+      "to": "workspace",
+      "label": "--workspace",
+      "variant": "dashed",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelDy": 52
+    },
+    {
+      "id": "router-cursor",
+      "from": "router",
+      "to": "cursor-agent",
+      "label": "cloud model",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "left"
+    },
+    {
+      "id": "router-local",
+      "from": "router",
+      "to": "agent-local",
+      "label": "Ollama alias",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "left"
+    },
+    {
+      "id": "ca-api",
+      "from": "cursor-agent",
+      "to": "cursor-api",
+      "label": "HTTPS"
+    },
+    {
+      "id": "al-ollama",
+      "from": "agent-local",
+      "to": "ollama",
+      "label": "--base-url /v1"
+    },
+    {
+      "id": "cloud-models",
+      "from": "models-cloud",
+      "to": "cursor-agent",
+      "label": "--model",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "labelAt": [820, 110]
+    },
+    {
+      "id": "local-models",
+      "from": "models-local",
+      "to": "agent-local",
+      "label": "--model tag",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "labelAt": [820, 510]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "cursor-agent",
+      "items": [
+        "Default runner for /ca (cloud Cursor models)",
+        "Bin: ~/.local/bin/cursor-agent → api2.cursor.sh"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "agent-local",
+      "items": [
+        "Same agent UX against local Ollama (OpenAI-compat)",
+        "Package aka agent-cli-local; Maestro bin: agent-local"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "How Maestro chooses",
+      "items": [
+        "/ca_model Ollama alias → backend=ollama → agent-local",
+        "Else → cursor-agent; both always on lu-zero"
+      ]
+    }
+  ]
+}

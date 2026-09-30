@@ -22,7 +22,15 @@ from maestro.cursor_models import CURSOR_MODEL_AUTO, resolve_cursor_model
 logger = logging.getLogger(__name__)
 
 NL_ALLOWED_COMMANDS: frozenset[str] = frozenset(
-    {"ping", "help", "ca", "ca_persist", "list_projects", "restart_maestro"}
+    {
+        "ping",
+        "help",
+        "ca",
+        "ca_persist",
+        "ca_usage",
+        "list_projects",
+        "restart_maestro",
+    }
 )
 # /pi and /pi_pers retired (Ollama via /ca_model + agent-local).
 
@@ -69,7 +77,7 @@ def _as_nonempty_str(v: Any, field: str) -> str:
 def _validate_args(command: str, args: Any) -> dict[str, Any]:
     if not isinstance(args, dict):
         raise ValueError("args must be a JSON object")
-    if command in ("ping", "help"):
+    if command in ("ping", "help", "ca_usage"):
         return {}
     if command == "restart_maestro":
         force = args.get("force", False)
@@ -142,6 +150,15 @@ def try_fast_route(user_text: str) -> NLInvoke | None:
     t = user_text.strip().casefold()
     if t in {"ping", "pong", "/ping"}:
         return NLInvoke(command="ping", args={})
+    if t in {
+        "ca_usage",
+        "/ca_usage",
+        "cursor usage",
+        "cursor-usage",
+        "uso cursor",
+        "usage cursor",
+    }:
+        return NLInvoke(command="ca_usage", args={})
     if t in {"help", "/help", "ayuda", "ajuda"}:
         return NLInvoke(command="help", args={})
     if t in {

@@ -48,6 +48,10 @@ from maestro.cursor_models import (
     discord_cursor_model_choices,
     resolve_cursor_model,
 )
+from maestro.cursor_usage import (
+    fetch_cursor_usage_snapshot,
+    format_ca_usage_message,
+)
 from maestro.ollama_tunnel import ensure_ollama_reachable
 from maestro.discord_delivery import deliver_text, send_text
 from maestro.discord_interaction_errors import is_unknown_interaction_error
@@ -112,6 +116,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca` `text` — one-shot (no thread; **Stop** on busy status; always **Auto**)
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
+• `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session (`clean` = no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
@@ -589,6 +594,13 @@ class MaestroBot(discord.Client):
             model: app_commands.Choice[str],
         ) -> None:
             await bot._run_ca_model(interaction, model=model.value)
+
+        @self.tree.command(
+            name="ca_usage",
+            description="Cursor Ultra/Pro usage + logged-in email (no LLM)",
+        )
+        async def ca_usage_cmd(interaction: discord.Interaction) -> None:
+            await bot._run_ca_usage(interaction)
 
         @self.tree.command(
             name="stop_ca",
@@ -1190,6 +1202,26 @@ class MaestroBot(discord.Client):
             await self._edit_interaction(
                 interaction, f"**ca_persist failed**\n{type(e).__name__}: {e}"
             )
+
+    async def _ca_usage_body(self) -> str:
+        """Local Cursor usage + account email (no LLM)."""
+        snap = await fetch_cursor_usage_snapshot(
+            cursor_agent_bin=self.settings.cursor_agent_bin,
+            usage_bin=self.settings.cursor_usage_bin,
+        )
+        return format_ca_usage_message(snap)[:_DISCORD_MSG_MAX]
+
+    async def _run_ca_usage(self, interaction: discord.Interaction) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=False, thinking=True)
+        try:
+            body = await self._ca_usage_body()
+        except Exception as e:
+            logger.exception("ca_usage failed")
+            body = f"**Cursor usage** failed\n{type(e).__name__}: {e}"
+        await self._edit_interaction(interaction, body)
 
     async def _run_ca_model(
         self, interaction: discord.Interaction, *, model: str
@@ -2284,6 +2316,10 @@ class MaestroBot(discord.Client):
                 )
             elif inv.command == "ping":
                 await _nl_edit_or_reply(message, status_msg, "Running **`/ping`**…")
+            elif inv.command == "ca_usage":
+                await _nl_edit_or_reply(
+                    message, status_msg, "Running **`/ca_usage`**…"
+                )
             elif inv.command == "help":
                 await _nl_edit_or_reply(message, status_msg, "Running **`/help`**…")
             elif inv.command == "list_projects":
@@ -2313,6 +2349,10 @@ class MaestroBot(discord.Client):
             await _nl_edit_or_reply(
                 message, status_message, f"Pong · `{latency_ms} ms`"
             )
+            return
+        if cmd == "ca_usage":
+            body = await self._ca_usage_body()
+            await _nl_edit_or_reply(message, status_message, body)
             return
         if cmd == "help":
             await _reply_chunked(

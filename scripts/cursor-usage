@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""cursor-usage — print Cursor Ultra/Pro usage from the local CLI session.
+
+Classification
+--------------
+- Official public API: none for personal Ultra. Enterprise Admin API is separate
+  (api.cursor.com, team API keys) and is not used here.
+- Undocumented / internal API (used): api2.cursor.sh endpoints that the Cursor
+  agent/IDE already call with the local session JWT.
+- Local extraction: reads ~/.config/cursor/auth.json (cursor-agent login session).
+  Does not print tokens. No local SQLite/cache holds billing usage.
+
+Primary endpoint (live-verified on this host):
+  GET https://api2.cursor.sh/auth/usage-summary
+  Authorization: Bearer <accessToken from auth.json>
+
+Enrichment (same auth):
+  POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage
+  Body: {}
+
+Web-dashboard twin (cookie session; optional fallback only):
+  GET https://cursor.com/api/usage-summary
+  Cookie: WorkosCursorSessionToken=...
+  (CLI JWT does NOT work as this cookie; do not confuse the two.)
+
+These internal routes can change without notice.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+API2 = "https://api2.cursor.sh"
+USAGE_SUMMARY = f"{API2}/auth/usage-summary"
+PERIOD_USAGE = f"{API2}/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+WEB_USAGE_SUMMARY = "https://cursor.com/api/usage-summary"
+DEFAULT_AUTH = Path.home() / ".config" / "cursor" / "auth.json"
+
+
+class UsageError(Exception):
+    pass
+
+
+def _load_access_token(auth_path: Path) -> str:
+    env = os.environ.get("CURSOR_API_KEY") or os.environ.get("CURSOR_AUTH_TOKEN")
+    if env:
+        return env.strip()
+    if not auth_path.is_file():
+        raise UsageError(
+            f"No auth file at {auth_path}. Run: cursor-agent login"
+        )
+    try:
+        data = json.loads(auth_path.read_text())
+    except json.JSONDecodeError as e:
+        raise UsageError(f"Invalid auth JSON at {auth_path}: {e}") from e
+    token = data.get("accessToken")
+    if not token or not isinstance(token, str):
+        raise UsageError(
+            f"No accessToken in {auth_path}. Run: cursor-agent login"
+        )
+    return token
+
+
+def _http_json(
+    url: str,
+    *,
+    method: str = "GET",
+    token: Optional[str] = None,
+    cookie: Optional[str] = None,
+    body: Optional[dict] = None,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    headers = {
+        "User-Agent": "cursor-usage/1.0 (local CLI; api2 session)",
+        "Accept": "application/json",
+    }
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if cookie:
+        headers["Cookie"] = cookie
+        headers["Origin"] = "https://cursor.com"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read()
+            if not raw:
+                return {}
+            return json.loads(raw)
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", "replace")[:300]
+        raise UsageError(f"HTTP {e.code} from {url}: {err_body}") from e
+    except urllib.error.URLError as e:
+        raise UsageError(f"Network error calling {url}: {e}") from e
+    except json.JSONDecodeError as e:
+        raise UsageError(f"Non-JSON response from {url}: {e}") from e
+
+
+def fetch_usage(auth_path: Path) -> dict[str, Any]:
+    """Fetch usage via local CLI session (preferred) or cookie override."""
+    cookie = os.environ.get("CURSOR_SESSION_COOKIE") or os.environ.get(
+        "WORKOS_CURSOR_SESSION_TOKEN"
+    )
+    source = "undocumented_api2_bearer"
+    summary: dict[str, Any]
+    period: dict[str, Any] = {}
+
+    if cookie and not cookie.lower().startswith("workoscursorsessiontoken="):
+        cookie_header = f"WorkosCursorSessionToken={cookie}"
+    elif cookie:
+        cookie_header = cookie
+    else:
+        cookie_header = None
+
+    if cookie_header and os.environ.get("CURSOR_USAGE_FORCE_WEB") == "1":
+        summary = _http_json(WEB_USAGE_SUMMARY, cookie=cookie_header)
+        source = "undocumented_web_cookie"
+    else:
+        token = _load_access_token(auth_path)
+        try:
+            summary = _http_json(USAGE_SUMMARY, token=token)
+            try:
+                period = _http_json(PERIOD_USAGE, method="POST", token=token, body={})
+            except UsageError:
+                period = {}
+        except UsageError as bearer_err:
+            if not cookie_header:
+                raise
+            summary = _http_json(WEB_USAGE_SUMMARY, cookie=cookie_header)
+            source = "undocumented_web_cookie_fallback"
+            # keep bearer_err context out of user output unless debug
+            _ = bearer_err
+
+    return {
+        "source": source,
+        "classification": {
+            "official_public_api": False,
+            "undocumented_internal_api": True,
+            "local_session_reuse": source.startswith("undocumented_api2"),
+            "auth_file": str(auth_path) if source.startswith("undocumented_api2") else None,
+            "endpoints": {
+                "usage_summary": USAGE_SUMMARY
+                if source.startswith("undocumented_api2")
+                else WEB_USAGE_SUMMARY,
+                "period_usage": PERIOD_USAGE
+                if period
+                else None,
+            },
+        },
+        "usage_summary": summary,
+        "period_usage": period or None,
+        "normalized": normalize(summary, period),
+    }
+
+
+def _as_float(v: Any) -> Optional[float]:
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _cents_to_dollars(cents: Optional[float]) -> Optional[float]:
+    if cents is None:
+        return None
+    return cents / 100.0
+
+
+def _parse_cycle_end(summary: dict[str, Any], period: dict[str, Any]) -> Optional[datetime]:
+    end = summary.get("billingCycleEnd")
+    if isinstance(end, str) and end:
+        try:
+            return datetime.fromisoformat(end.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+    # period endpoint often returns ms epoch as string
+    end_ms = period.get("billingCycleEnd")
+    if end_ms is not None:
+        try:
+            ms = int(end_ms)
+            if ms > 10_000_000_000:  # ms vs s
+                return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc)
+            return datetime.fromtimestamp(ms, tz=timezone.utc)
+        except (TypeError, ValueError, OSError):
+            return None
+    return None
+
+
+def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    period = period or {}
+    plan = ((summary.get("individualUsage") or {}).get("plan")) or {}
+    on_demand = ((summary.get("individualUsage") or {}).get("onDemand")) or {}
+    plan_usage = (period.get("planUsage") or {}) if period else {}
+
+    pct = _as_float(plan.get("totalPercentUsed"))
+    if pct is None:
+        pct = _as_float(plan_usage.get("totalPercentUsed"))
+
+    used_cents = _as_float(plan.get("used"))
+    limit_cents = _as_float(plan.get("limit"))
+    remaining_cents = _as_float(plan.get("remaining"))
+    total_spend = _as_float(plan_usage.get("totalSpend"))
+    if total_spend is None:
+        breakdown = plan.get("breakdown") or {}
+        total_spend = _as_float(breakdown.get("total"))
+
+    # When included remaining is 0 but totalPercentUsed < 100, estimate remaining
+    # dollars from spend / percent (matches dashboard "% of included total usage").
+    estimated_remaining_dollars = None
+    if (
+        pct is not None
+        and pct > 0
+        and pct < 100
+        and total_spend is not None
+        and total_spend > 0
+    ):
+        effective_total = total_spend / (pct / 100.0)
+        estimated_remaining_dollars = (effective_total - total_spend) / 100.0
+
+    remaining_dollars = _cents_to_dollars(remaining_cents)
+    # Prefer explicit remaining when > 0; else estimated pool remaining; else $0.
+    display_remaining = remaining_dollars
+    remaining_basis = "plan.remaining_cents"
+    if (remaining_dollars is None or remaining_dollars <= 0) and estimated_remaining_dollars is not None:
+        display_remaining = estimated_remaining_dollars
+        remaining_basis = "estimated_from_totalPercentUsed_and_spend"
+    elif remaining_dollars is None and on_demand.get("remaining") is not None:
+        display_remaining = _cents_to_dollars(_as_float(on_demand.get("remaining")))
+        remaining_basis = "onDemand.remaining_cents"
+
+    end_dt = _parse_cycle_end(summary, period)
+    now = datetime.now(timezone.utc)
+    reset_days = None
+    if end_dt is not None:
+        delta = end_dt - now
+        reset_days = max(0, int(delta.total_seconds() // 86400))
+
+    return {
+        "membership_type": summary.get("membershipType"),
+        "limit_type": summary.get("limitType"),
+        "is_unlimited": summary.get("isUnlimited"),
+        "billing_cycle_start": summary.get("billingCycleStart"),
+        "billing_cycle_end": summary.get("billingCycleEnd")
+        if summary.get("billingCycleEnd")
+        else period.get("billingCycleEnd"),
+        "percent_used": pct,
+        "used_cents": used_cents,
+        "limit_cents": limit_cents,
+        "remaining_cents": remaining_cents,
+        "remaining_dollars": display_remaining,
+        "remaining_basis": remaining_basis,
+        "estimated_remaining_dollars": estimated_remaining_dollars,
+        "total_spend_cents": total_spend,
+        "on_demand": on_demand,
+        "auto_percent_used": _as_float(plan.get("autoPercentUsed")),
+        "api_percent_used": _as_float(plan.get("apiPercentUsed")),
+        "display_message": period.get("displayMessage")
+        or summary.get("autoModelSelectedDisplayMessage"),
+        "reset_in_days": reset_days,
+        "plan_name": ((period.get("planInfo") or {}) if False else None),
+    }
+
+
+def format_line(norm: dict[str, Any]) -> str:
+    pct = norm.get("percent_used")
+    rem = norm.get("remaining_dollars")
+    days = norm.get("reset_in_days")
+
+    used_s = f"{pct:.0f}%" if pct is not None else "n/a"
+    if rem is None:
+        rem_s = "n/a"
+    else:
+        # Keep whole dollars when close; else one decimal.
+        rem_s = f"${rem:.0f}" if abs(rem - round(rem)) < 0.05 else f"${rem:.2f}"
+    if days is None:
+        reset_s = "n/a"
+    elif days == 1:
+        reset_s = "1 day"
+    else:
+        reset_s = f"{days} days"
+    return f"Used: {used_s} | Remaining: {rem_s} | Reset in: {reset_s}"
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    p = argparse.ArgumentParser(
+        description=(
+            "Print Cursor usage from the local cursor-agent session "
+            "(undocumented api2.cursor.sh endpoints)."
+        )
+    )
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print normalized + raw usage JSON (no auth secrets).",
+    )
+    p.add_argument(
+        "--auth-file",
+        type=Path,
+        default=DEFAULT_AUTH,
+        help=f"Path to auth.json (default: {DEFAULT_AUTH})",
+    )
+    p.add_argument(
+        "--raw-only",
+        action="store_true",
+        help="With --json, print only the upstream usage_summary object.",
+    )
+    args = p.parse_args(argv)
+
+    try:
+        payload = fetch_usage(args.auth_file)
+    except UsageError as e:
+        print(f"error: {e}", file=sys.stderr)
+        print(
+            "hint: official personal usage API does not exist; "
+            "this tool needs a logged-in cursor-agent session "
+            "(~/.config/cursor/auth.json) or CURSOR_SESSION_COOKIE "
+            "for the web twin endpoint.",
+            file=sys.stderr,
+        )
+        return 1
+
+    if args.json:
+        if args.raw_only:
+            print(json.dumps(payload["usage_summary"], indent=2, sort_keys=True))
+        else:
+            out = {
+                "line": format_line(payload["normalized"]),
+                "classification": payload["classification"],
+                "source": payload["source"],
+                "normalized": payload["normalized"],
+                "usage_summary": payload["usage_summary"],
+                "period_usage": payload["period_usage"],
+            }
+            print(json.dumps(out, indent=2, sort_keys=True))
+        return 0
+
+    print(format_line(payload["normalized"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

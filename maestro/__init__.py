@@ -1,3 +1,3 @@
-"""Maestro — Discord slash bot (/ca, /ca_persist, /ping, /help) for allowlisted operators on lu-zero."""
+"""Maestro — Discord slash bot (/ca, /ca_persist, /ca_usage, /ping, /help) for allowlisted operators on lu-zero."""
 
-__version__ = "0.5.6"
+__version__ = "0.5.7"

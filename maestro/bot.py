@@ -109,7 +109,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** / reply from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` skips Redmine)
-5. Idle **15m** (no agent work / no @Maestro turn) → auto `/thread_end`
+5. Idle **15d** (no agent work / no @Maestro turn) → auto `/thread_end`
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
@@ -124,7 +124,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` / reply — NL → usually `ca_persist` (router always Auto unless you ask for a model)
 
 **Also**
-• Persist idle TTL: **15m** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_MINUTES` / `discord.thread_idle_ttl_minutes`; `0` = off)
+• Persist idle TTL: **15d** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
 • Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:True`)
@@ -292,10 +292,10 @@ class MaestroBot(discord.Client):
         self._register_commands()
 
     def _thread_idle_ttl_seconds(self) -> float:
-        mins = int(self.settings.thread_idle_ttl_minutes or 0)
-        if mins <= 0:
+        days = int(self.settings.thread_idle_ttl_days or 0)
+        if days <= 0:
             return 0.0
-        return float(mins) * 60.0
+        return float(days) * 86400.0
 
     def _cancel_thread_ttl(self, thread_id: int) -> None:
         task = self._thread_ttl_tasks.pop(thread_id, None)
@@ -333,11 +333,11 @@ class MaestroBot(discord.Client):
             return
         if self.thread_queues.is_busy(thread_id):
             return
-        mins = int(self.settings.thread_idle_ttl_minutes or 0)
+        days = int(self.settings.thread_idle_ttl_days or 0)
         logger.info(
-            "persist idle TTL expired thread=%s minutes=%s → auto thread_end",
+            "persist idle TTL expired thread=%s days=%s → auto thread_end",
             thread_id,
-            mins,
+            days,
         )
         channel = self.get_channel(thread_id)
         if channel is None:
@@ -348,7 +348,7 @@ class MaestroBot(discord.Client):
         if isinstance(channel, discord.Thread):
             try:
                 await channel.send(
-                    f"**Idle TTL** · {mins}m with no activity · auto `/thread_end`…"
+                    f"**Idle TTL** · {days}d with no activity · auto `/thread_end`…"
                 )
             except discord.HTTPException as e:
                 logger.warning(
@@ -1622,10 +1622,10 @@ class MaestroBot(discord.Client):
             f"Messages in the thread continue {agent_label} (`--resume`) · "
             f"{session_resolved.label} (`{session_model}`)."
         )
-        ttl_mins = int(self.settings.thread_idle_ttl_minutes or 0)
+        ttl_days = int(self.settings.thread_idle_ttl_days or 0)
         ttl_note = (
-            f" Idle **{ttl_mins}m** → auto `/thread_end`."
-            if ttl_mins > 0
+            f" Idle **{ttl_days}d** → auto `/thread_end`."
+            if ttl_days > 0
             else ""
         )
         home_body = (
@@ -1655,8 +1655,8 @@ class MaestroBot(discord.Client):
         if model_warning:
             ready_line += f"\n⚠ {model_warning}"
         ttl_ready = (
-            f" · idle **{ttl_mins}m** → auto `/thread_end`"
-            if ttl_mins > 0
+            f" · idle **{ttl_days}d** → auto `/thread_end`"
+            if ttl_days > 0
             else ""
         )
         await thread.send(
@@ -2684,7 +2684,7 @@ class MaestroBot(discord.Client):
             self.settings.nl_commands,
             self.settings.message_content_intent,
             len(self.catalog.all_active()),
-            self.settings.thread_idle_ttl_minutes,
+            self.settings.thread_idle_ttl_days,
             armed,
         )
 

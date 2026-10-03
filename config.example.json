@@ -14,7 +14,7 @@
     "application_id": 0,
     "nl_commands": true,
     "message_content_intent": true,
-    "thread_idle_ttl_minutes": 15
+    "thread_idle_ttl_days": 15
   },
   "nl": {
     "enabled": true,

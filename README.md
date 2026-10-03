@@ -65,7 +65,7 @@ Same thread: read a log here, execute there, return one answer.
 | `/ca_model` | Inside persist thread: set model (`[Cursor]` / `[Ollama]`) |
 | `/stop_ca` | Stop this thread's run + clear its queue |
 | `/thread_end` `[clean]` | Close session, summarize, delete the thread (`clean` skips Redmine) |
-| *(idle TTL)* | Persist threads auto-`/thread_end` after **15m** idle (config / `MAESTRO_THREAD_IDLE_TTL_MINUTES`; `0` = off) |
+| *(idle TTL)* | Persist threads auto-`/thread_end` after **15d** idle (config / `MAESTRO_THREAD_IDLE_TTL_DAYS`; `0` = off) |
 | `/restart_maestro` | Restart the bot (**admin only**) |
 | `@Maestro` / reply | Natural language → usually `ca_persist` |
 

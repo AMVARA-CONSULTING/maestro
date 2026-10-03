@@ -109,6 +109,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** / reply from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` skips Redmine)
+5. Idle **15m** (no agent work / no @Maestro turn) → auto `/thread_end`
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
@@ -123,6 +124,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` / reply — NL → usually `ca_persist` (router always Auto unless you ask for a model)
 
 **Also**
+• Persist idle TTL: **15m** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_MINUTES` / `discord.thread_idle_ttl_minutes`; `0` = off)
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
 • Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:True`)
@@ -279,13 +281,88 @@ class MaestroBot(discord.Client):
         self.sessions = SessionStore(settings.state_dir / "sessions.json")
         self.thread_queues = ThreadQueueManager(max_queue=_QUEUE_MAX)
         self.thread_queues.set_handler(self._handle_queued_thread_turn)
+        self.thread_queues.set_on_idle(self._on_thread_queue_idle)
         self._last_thread_text: dict[int, str] = {}
         self._thread_slots: dict[int, AgentProcSlot] = {}
         self._oneshot_slots: dict[int, AgentProcSlot] = {}
+        self._thread_ttl_tasks: dict[int, asyncio.Task[None]] = {}
         self._attachment_cleanup_task: asyncio.Task[None] | None = None
         self._token_alert_cooldown = TokenAlertCooldown(settings.state_dir)
         self.tree = app_commands.CommandTree(self)
         self._register_commands()
+
+    def _thread_idle_ttl_seconds(self) -> float:
+        mins = int(self.settings.thread_idle_ttl_minutes or 0)
+        if mins <= 0:
+            return 0.0
+        return float(mins) * 60.0
+
+    def _cancel_thread_ttl(self, thread_id: int) -> None:
+        task = self._thread_ttl_tasks.pop(thread_id, None)
+        if task is None or task.done():
+            return
+        task.cancel()
+
+    def _arm_thread_ttl(self, thread_id: int) -> None:
+        """Start / reset idle TTL for an active persist thread (no-op while busy)."""
+        self._cancel_thread_ttl(thread_id)
+        ttl = self._thread_idle_ttl_seconds()
+        if ttl <= 0:
+            return
+        if self.sessions.get_active(thread_id) is None:
+            return
+        if self.thread_queues.is_busy(thread_id):
+            return
+        self._thread_ttl_tasks[thread_id] = asyncio.create_task(
+            self._thread_ttl_wait(thread_id, ttl),
+            name=f"maestro-thread-ttl-{thread_id}",
+        )
+
+    def _on_thread_queue_idle(self, thread_id: int) -> None:
+        self._arm_thread_ttl(thread_id)
+
+    async def _thread_ttl_wait(self, thread_id: int, ttl: float) -> None:
+        try:
+            await asyncio.sleep(ttl)
+        except asyncio.CancelledError:
+            return
+        if self._thread_ttl_tasks.get(thread_id) is not asyncio.current_task():
+            return
+        self._thread_ttl_tasks.pop(thread_id, None)
+        if self.sessions.get_active(thread_id) is None:
+            return
+        if self.thread_queues.is_busy(thread_id):
+            return
+        mins = int(self.settings.thread_idle_ttl_minutes or 0)
+        logger.info(
+            "persist idle TTL expired thread=%s minutes=%s → auto thread_end",
+            thread_id,
+            mins,
+        )
+        channel = self.get_channel(thread_id)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(thread_id)
+            except (discord.HTTPException, OSError):
+                channel = None
+        if isinstance(channel, discord.Thread):
+            try:
+                await channel.send(
+                    f"**Idle TTL** · {mins}m with no activity · auto `/thread_end`…"
+                )
+            except discord.HTTPException as e:
+                logger.warning(
+                    "idle TTL notice failed thread=%s: %s", thread_id, e
+                )
+        try:
+            await self.end_persist_thread(
+                thread_id,
+                notify_channel=None,
+                post_redmine=True,
+                close_label="Session closed (idle TTL)",
+            )
+        except Exception:
+            logger.exception("idle TTL thread_end failed thread=%s", thread_id)
 
     def _is_allowed(self, user_id: int) -> bool:
         return self.settings.is_allowed_user(user_id)
@@ -1298,6 +1375,7 @@ class MaestroBot(discord.Client):
         if resolved.warning:
             bits.insert(1, f"⚠ {resolved.warning}")
         await interaction.response.send_message("\n".join(bits))
+        self._arm_thread_ttl(ch.id)
 
     async def _post_original_msg(self, thread: discord.Thread, text: str) -> None:
         """Echo the operator's first prompt into the new persist thread."""
@@ -1544,12 +1622,18 @@ class MaestroBot(discord.Client):
             f"Messages in the thread continue {agent_label} (`--resume`) · "
             f"{session_resolved.label} (`{session_model}`)."
         )
+        ttl_mins = int(self.settings.thread_idle_ttl_minutes or 0)
+        ttl_note = (
+            f" Idle **{ttl_mins}m** → auto `/thread_end`."
+            if ttl_mins > 0
+            else ""
+        )
         home_body = (
             f"**Maestro /{cmd_label}** · `{project_id}` · `{catalog_host}`{remote_note}\n"
             f"Thread: {thread.mention} · session bound ({agent_label} on `{self.settings.local_host}`).\n"
             f"{resume_note} "
             f"`/stop_ca` stops **this** thread's run. "
-            f"Use `/thread_end` **inside** the thread to destroy it."
+            f"Use `/thread_end` **inside** the thread to destroy it.{ttl_note}"
         )
         try:
             await anchor_message.edit(content=home_body)
@@ -1570,11 +1654,17 @@ class MaestroBot(discord.Client):
         ready_line = " · ".join(ready_bits) + "."
         if model_warning:
             ready_line += f"\n⚠ {model_warning}"
+        ttl_ready = (
+            f" · idle **{ttl_mins}m** → auto `/thread_end`"
+            if ttl_mins > 0
+            else ""
+        )
         await thread.send(
             f"{ready_line}\n"
             f"Start prompts with **@Maestro**. `/ca_model` changes this thread's model "
             f"(Cursor↔Ollama hot-swap OK) · "
-            f"`/stop_ca` stops the current run · `/thread_end` destroys this thread."
+            f"`/stop_ca` stops the current run · `/thread_end` destroys this thread"
+            f"{ttl_ready}."
         )
         await self._post_original_msg(thread, text.strip())
         chat_log.info(
@@ -1588,13 +1678,17 @@ class MaestroBot(discord.Client):
         )
         if not first_text.strip():
             await thread.send("First turn had no text or usable images.")
+            self._arm_thread_ttl(thread.id)
             return thread
+        self._cancel_thread_ttl(thread.id)
         status, _pos = await self.thread_queues.enqueue(thread.id, first_text)
         if status == "full":
             await thread.send("Could not enqueue first task (queue full).")
+            self._arm_thread_ttl(thread.id)
         return thread
 
     async def _handle_queued_thread_turn(self, thread_id: int, text: str) -> None:
+        self._cancel_thread_ttl(thread_id)
         rec = self.sessions.get_active(thread_id)
         if rec is None:
             return
@@ -1921,7 +2015,13 @@ class MaestroBot(discord.Client):
         else:
             bits.append("No transcript collected before delete.")
         return "\n".join(f"- {b}" for b in bits)
-    async def _post_close_summary(self, rec: SessionRecord, summary: str) -> None:
+    async def _post_close_summary(
+        self,
+        rec: SessionRecord,
+        summary: str,
+        *,
+        close_label: str = "Session closed",
+    ) -> None:
         parent = self.get_channel(rec.parent_channel_id)
         if parent is None:
             try:
@@ -1934,8 +2034,9 @@ class MaestroBot(discord.Client):
             )
             return
         label = rec.thread_name or f"{rec.project_id} · {rec.host}"
+        header = (close_label or "Session closed").strip() or "Session closed"
         text = sanitize_for_discord(
-            f"**Session closed** · `{label}`\n{summary}",
+            f"**{header}** · `{label}`\n{summary}",
             secret_literals=self._secret_literals(),
         )
         for chunk in chunk_discord(text, limit=_DISCORD_MSG_MAX):
@@ -1989,7 +2090,9 @@ class MaestroBot(discord.Client):
         notify_channel: discord.abc.Messageable | None = None,
         summarize: bool = True,
         post_redmine: bool = True,
+        close_label: str = "Session closed",
     ) -> None:
+        self._cancel_thread_ttl(thread_id)
         rec = self.sessions.get_active(thread_id) or self.sessions.get(thread_id)
         channel = self.get_channel(thread_id)
         if channel is None:
@@ -2015,7 +2118,9 @@ class MaestroBot(discord.Client):
                         )
                 if rm_note:
                     discord_summary = f"{discord_summary}\n- {rm_note}"
-                await self._post_close_summary(rec, discord_summary)
+                await self._post_close_summary(
+                    rec, discord_summary, close_label=close_label
+                )
             except Exception:
                 logger.exception("close summary failed thread=%s", thread_id)
 
@@ -2115,6 +2220,9 @@ class MaestroBot(discord.Client):
             return
         msg = await self.stop_persist_run(ch.id)
         await interaction.response.send_message(msg)
+        # stop clears work; if already idle, re-arm TTL (on_idle also arms after kill).
+        if not self.thread_queues.is_busy(ch.id):
+            self._arm_thread_ttl(ch.id)
 
     async def _run_thread_end(
         self,
@@ -2166,10 +2274,13 @@ class MaestroBot(discord.Client):
                 me = self.user
                 raw = message.content or ""
                 if me is None or not starts_with_bot_mention(raw, me.id):
+                    # Human-only chat still counts as activity for idle TTL.
+                    self._arm_thread_ttl(message.channel.id)
                     return
                 text = strip_bot_mention(raw, me.id)
                 files = list_allowed_attachments(message)
                 if not text and not files:
+                    self._arm_thread_ttl(message.channel.id)
                     return
                 if files:
                     dest = thread_attachments_dir(
@@ -2186,8 +2297,10 @@ class MaestroBot(discord.Client):
                         except discord.HTTPException:
                             pass
                 if not text.strip():
+                    self._arm_thread_ttl(message.channel.id)
                     return
                 self._track_mentioned_issues(message.channel.id, text)
+                self._cancel_thread_ttl(message.channel.id)
                 status, pos = await self.thread_queues.enqueue(message.channel.id, text)
                 if status == "started":
                     return
@@ -2207,6 +2320,7 @@ class MaestroBot(discord.Client):
                     )
                 except discord.HTTPException:
                     pass
+                self._arm_thread_ttl(message.channel.id)
                 return
 
         addressed, via = await _message_addresses_bot(self, message)
@@ -2550,12 +2664,17 @@ class MaestroBot(discord.Client):
             await self.change_presence(activity=activity)
         except discord.HTTPException as e:
             logger.warning("change_presence(watching v%s) failed: %s", __version__, e)
+        # Re-arm idle TTL for sessions that survived a restart (queue is empty in-memory).
+        armed = 0
+        for rec in self.sessions.iter_active():
+            self._arm_thread_ttl(rec.thread_id)
+            armed += 1
         homes_fmt = ",".join(
             f"{h.guild_id}:{h.channel_id}" for h in self.settings.homes
         ) or f"{self.settings.guild_id}:{self.settings.channel_id}"
         logger.info(
             "Maestro online as %s (%s) | v%s | homes=%s | thread_home_fallback=%s | host=%s | "
-            "nl=%s | message_content=%s | projects=%s",
+            "nl=%s | message_content=%s | projects=%s | idle_ttl_min=%s | ttl_armed=%s",
             user,
             user.id if user else "?",
             __version__,
@@ -2565,6 +2684,8 @@ class MaestroBot(discord.Client):
             self.settings.nl_commands,
             self.settings.message_content_intent,
             len(self.catalog.all_active()),
+            self.settings.thread_idle_ttl_minutes,
+            armed,
         )
 
 

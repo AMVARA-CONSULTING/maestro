@@ -66,6 +66,8 @@ class Settings:
     redmine_url: str = ""
     redmine_api_key: str = ""
     redmine_default_issue_id: int | None = None
+    #: Idle minutes before persist threads auto-/thread_end. 0 disables.
+    thread_idle_ttl_minutes: int = 15
 
     @property
     def allowed_user_id(self) -> int:
@@ -387,6 +389,23 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         int(raw_rm_default) if raw_rm_default.isdigit() else MAESTRO_LOST_FOUND_ISSUE_ID
     )
 
+    # Operator default: 15 minutes idle → auto /thread_end. 0 disables.
+    env_ttl = (os.environ.get("MAESTRO_THREAD_IDLE_TTL_MINUTES") or "").strip()
+    cfg_ttl = (
+        discord_cfg.get("thread_idle_ttl_minutes")
+        if isinstance(discord_cfg, dict)
+        else None
+    )
+    raw_ttl = env_ttl if env_ttl else cfg_ttl
+    thread_idle_ttl_minutes = 15
+    if raw_ttl is not None and str(raw_ttl).strip() != "":
+        try:
+            thread_idle_ttl_minutes = int(raw_ttl)
+        except (TypeError, ValueError):
+            thread_idle_ttl_minutes = 15
+    if thread_idle_ttl_minutes < 0:
+        thread_idle_ttl_minutes = 0
+
     homes = _load_homes(discord_cfg if isinstance(discord_cfg, dict) else {})
     primary = homes[0] if homes else DiscordHome(guild_id=0, channel_id=0)
     discord_cfg_dict = discord_cfg if isinstance(discord_cfg, dict) else {}
@@ -466,4 +485,5 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         redmine_url=redmine_url,
         redmine_api_key=redmine_api_key,
         redmine_default_issue_id=redmine_default_issue_id,
+        thread_idle_ttl_minutes=thread_idle_ttl_minutes,
     )

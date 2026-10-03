@@ -137,6 +137,9 @@ class SessionStore:
             return None
         return rec
 
+    def iter_active(self) -> list[SessionRecord]:
+        return [r for r in self._sessions.values() if r.status == "active"]
+
     def upsert(self, rec: SessionRecord) -> None:
         self._sessions[str(rec.thread_id)] = rec
         self.save()

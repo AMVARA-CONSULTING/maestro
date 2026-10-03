@@ -41,7 +41,7 @@ Optional update check (non-blocking): `node /root/outils/archify/archify/scripts
 1. Read this skill + full contract: `/root/outils/archify/archify/SKILL.md`.
 2. Read matching `schemas/` + one `examples/*.json` under `/root/outils/archify/archify/` (shape only).
 3. Write candidate JSON under the project (e.g. `docs/archify/` or `/tmp/archify-work/`).
-4. `validate … --quality showcase --json` until all showcase checks pass (0 errors / 0 warnings).
+4. `validate … --quality showcase --json` until all showcase checks pass (0 errors / 0 warnings). Do not deliver if validate fails.
 5. `deliver … --quality showcase --json` once.
 6. For Discord: save artifacts under `data/outbound/<thread_id>/` (PNG from `visual-check` or chrome-mcp; also JSON/HTML). Maestro attaches allowed outbound files after the turn.
 7. Do **not** post secrets; diagrams must not embed tokens or `.env` values.

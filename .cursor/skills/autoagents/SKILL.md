@@ -32,7 +32,7 @@ relative to the catalog `path`. `/list_projects` marks them **autoagents**. Sess
 
 1. Operator asks for a new task on project X (or health of agents).
 2. Confirm catalog entry has `autoagents`. If not, say so (do not invent).
-3. **Create task** under `<project>/<rel_dir>/tasks/` following **that** `TASKS-README.md` (usually `NEW-0-YYYYMMDD-HHMM-slug.md` for operator asks without a GitHub issue; use `FEAT-<n>-…` when tied to an issue). Sync integration branch first if the project requires it (`scripts/git-sync-*.sh`).
+3. **Create task** under `<project>/<rel_dir>/tasks/` following **that** `TASKS-README.md` (usually `NEW-0-YYYYMMDD-HHMM-slug.md` for operator asks without a GitHub issue; use `FEAT-<n>-…` when tied to an issue). Keep the task small. Include a verify/done check in the file. Sync integration branch first if the project requires it (`scripts/git-sync-*.sh`).
 4. **Do not wait for confirmation** unless the operator asked to discuss first.
 5. **Health:** "up" means a live process running the loop script (often `nohup`/`bash`, not always systemd). Check e.g. `pgrep -af '<loop-name>'`, recent `.runtime/loop.log` or `var/loop/loop.out`, stamps under `001-*/time-of-last-review.txt`.
 6. If down or stuck: start from **repo root** (parent of the aa dir) with nohup/logging as that project already does; or kill + restart if Luipy asked / clearly hung. Prefer the project's existing run pattern.

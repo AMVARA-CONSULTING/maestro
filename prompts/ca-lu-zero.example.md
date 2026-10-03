@@ -30,6 +30,10 @@ This is a `/ca` session. **cursor-agent always runs on the Maestro host** (`{mae
 
 When `{is_remote}` is `true`, run commands via `ssh {ssh_alias} '…'` against `{project_path}`.
 
+### Product code (opt-in)
+
+When the operator names **code-task**, Superpowers (harvest only), `/code-task`, or clearly asks to **code a product change**: read `.cursor/skills/code-task/SKILL.md`. Same gate as Archify / Brag / Humanizer. Do not use for fleet ops. Do not install the obra/superpowers plugin.
+
 ### Safety
 
 - **No secrets on Discord (absolute).**

@@ -32,12 +32,14 @@ Pack: `contexts/chrome-mcp/CONTEXT.md`. Path: `/home/amvara/projects/chrome-mcp`
 ssh amvara2 'cd /home/amvara/projects/chrome-mcp && ./scripts/status.sh'
 ssh amvara2 'cd /home/amvara/projects/chrome-mcp && ./scripts/start.sh'    # if CDP down
 ssh amvara2 'cd /home/amvara/projects/chrome-mcp && ./scripts/close-extra-tabs.sh'
+ssh amvara2 'cd /home/amvara/projects/chrome-mcp && ./scripts/prune-orphans.sh'  # leaked MCP proxies
 ```
 
 - CDP: `http://127.0.0.1:9222` on amvara2 only.
 - **From lu-zero / Maestro `/ca`:** MCP server **`chrome`** in `/root/.cursor/mcp.json`, wrapper `/root/bots/maestro/scripts/chrome-mcp-stdio.sh` (SSH stdio → remote `mcp-stdio.sh`). Use MCP tools when available; if the server is down, start CDP on amvara2 then retry.
 - On amvara2 Cursor itself: `scripts/mcp-stdio.sh` / `config/cursor-mcp.json`.
 - Do not invent a second local Chrome on lu-zero for fleet work.
+- **Proxy leak:** each attach gets one `nullrunner/chrome-mcp-docker` sidecar (not a second Chrome). `mcp-stdio.sh` names it and traps EXIT/HUP; `prune-orphans.sh` clears ppid-1 leftovers. Never `docker rm` the compose service `chrome-mcp` when pruning.
 
 ## selenium-chrome (amvara6) — fallback
 

@@ -30,7 +30,7 @@ Do **not** use this skill for:
 - Redmine journals, Discord replies, catalog inspect
 - OpenCloud / mail / user-data cleanup
 - Ask-mode / inspection-only turns
-- Archify, Brag, Humanizer, Typst invoices/contracts (those skills own verify)
+- Archify, Brag, Humanizer, Impeccable, UI/UX Pro Max, Typst invoices/contracts (those skills own verify)
 
 If both ops and code appear, do the ops path first without this loop. Switch
 here only for the coding slice.

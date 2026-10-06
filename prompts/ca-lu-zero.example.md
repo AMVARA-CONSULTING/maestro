@@ -32,7 +32,11 @@ When `{is_remote}` is `true`, run commands via `ssh {ssh_alias} '…'` against `
 
 ### Product code (opt-in)
 
-When the operator names **code-task**, Superpowers (harvest only), `/code-task`, or clearly asks to **code a product change**: read `.cursor/skills/code-task/SKILL.md`. Same gate as Archify / Brag / Humanizer. Do not use for fleet ops. Do not install the obra/superpowers plugin.
+When the operator names **code-task**, Superpowers (harvest only), `/code-task`, or clearly asks to **code a product change**: read `.cursor/skills/code-task/SKILL.md`. Same gate as Archify / Brag / Humanizer / impeccable. Do not use for fleet ops. Do not install the obra/superpowers plugin.
+
+### Frontend design (opt-in)
+
+When the operator names **impeccable** / `/impeccable`: read `.cursor/skills/impeccable/SKILL.md` (markdown playbooks under `/root/outils/impeccable`). No npm, no engine, no hooks. When they name **ui-ux-pro-max** / **pro max**: read `.cursor/skills/ui-ux-pro-max/SKILL.md` (CSV lookup only). Impeccable owns process. Same gate as Archify / Brag / Humanizer / code-task.
 
 ### Safety
 

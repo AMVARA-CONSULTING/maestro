@@ -33,6 +33,20 @@ It does **not** cover human ticket planning: estimation, due date, WIP/Done/revi
 | Log excerpts pasted as text | Useful | **Yes**, when they prove the result |
 | ASD-STE100 + Textile + collapse | N/A for humans | **Mandatory** for MaestroBot |
 
+## Create issue subject (mandatory)
+
+When MaestroBot (or an agent via API) **creates** a new Redmine issue, the **subject must start** with a project tag in square brackets:
+
+* Form: `[TAG] Short title`
+* Short org/product codes → **UPPERCASE** (e.g. `AMVARA`, `KM0`).
+* **Default tags (≈90%):** `[AMVARA]` or `[KM0]`.
+* Examples: `[AMVARA] foo`, `[KM0] bar`.
+* Choose the tag from the real project / customer / product (catalog, client, or Luipy wording). Other tags OK when they fit (`[Trucklog]`, `[Genesis]`, …).
+* **Never** create an issue whose subject lacks the leading `[…]` prefix.
+* Updating journals on existing issues does not rewrite the subject unless Luipy asks.
+
+See also `contexts/redmine/CONTEXT.md` → New ticket subject.
+
 ## Account
 
 | Field | Value |
@@ -90,10 +104,11 @@ Known hubs:
 | `opencloud` | `7530` |
 | `km0-web` | `7529` |
 | `km0-mail` | `7605` |
+| `km0-sso` | `8249` |
 | KM0 fallback | `7594` |
 | Global orphan / Lost & Found | `8077` |
 
-KM0 family without a specific `redmine_doc_issue_id` (`km0-auth`, `sunday-updates`, …) uses **#7594** for close notes.
+KM0 family without a specific `redmine_doc_issue_id` (`km0-auth`, `sunday-updates`, …) uses **#7594** for close notes. `km0-sso` uses **#8249**.
 
 If a non-KM0 project has no `redmine_doc_issue_id`, ask Luipy before inventing one (close notes still fall back to one primary mention, else `#8077`).
 
@@ -148,6 +163,15 @@ Keep the body short. Prefer lists and `pre.` / `@code@` over long prose.
 - Estimation, due date, or other planning fields on the issue.
 - Secrets or sensitive end-user data.
 - Markdown (`**bold**`, `#` headings, fences, `[text](url)`).
+
+### Images (when Luipy asks to attach)
+
+Still **off by default**. When Luipy asks to put an image in a journal or wiki body:
+
+- Embed with Textile image markup at **at most 50% width**.
+- Form: `!{width:50%}filename.png!` (filename = attachment name on the issue/wiki).
+- Never use bare `!filename.png!` (full width). Never use Markdown `![](…)`.
+- Smaller than 50% is fine if the image is already tiny; never go above 50%.
 
 ### Recommended Textile structure (inside the collapse)
 
@@ -220,6 +244,7 @@ Never `Session update · none`.
 | Bullet list | `* item` (start of line) | `- item` as MD list |
 | Numbered | `# item` | `1. item` |
 | Pre / block | `pre. …` or `<pre>…</pre>` | fenced ` ``` ` |
+| Image (max 50% width) | `!{width:50%}foo.png!` | `![](foo.png)` / bare `!foo.png!` |
 | Line break | blank line between ideas | HTML `<br>` unless needed |
 
 Discord replies may use Markdown. **Journal notes must not.**

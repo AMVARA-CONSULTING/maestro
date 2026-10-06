@@ -8,8 +8,8 @@ alwaysApply: true
 ## Catalog
 
 - Optional per-project field: `redmine_doc_issue_id` in `catalog/hosts/<host>.json`.
-- Hub tickets: `maestro` → `#8066`, `opencloud` → `#7530`, `km0-web` → `#7529`, `km0-mail` → `#7605`.
-- KM0 fallback when unsure / no per-project ticket: **`#7594`** (family: `km0-web`, `km0-mail`, `km0-auth`, `opencloud`, `sunday-updates`).
+- Hub tickets: `maestro` → `#8066`, `opencloud` → `#7530`, `km0-web` → `#7529`, `km0-mail` → `#7605`, `km0-sso` → `#8249`.
+- KM0 fallback when unsure / no per-project ticket: **`#7594`** (family: `km0-web`, `km0-mail`, `km0-auth`, `km0-sso`, `opencloud`, `sunday-updates`).
 - **Maestro product** (bot, skills, rules, `redmine-notes`) → always **`#8066`**, even if the Discord session is bound to another project. Never send those to L&F.
 - Close-note fallbacks after hub/mention: project `none` or Maestro-product session → **`#8066`**; true orphans → **`#8077`** (`REDMINE_DEFAULT_ISSUE_ID`).
 - `/list_projects` shows `RM#…` when set.
@@ -29,6 +29,13 @@ alwaysApply: true
 - Never fan-out close notes to every `#issue` cited in the thread.
 - Agents do not duplicate the automatic close note unless Luipy asks.
 - Notes: facts + result + log excerpts in text when useful. No screenshots/attachments by default. No estimation/due date via notes skill.
+- When Luipy asks to embed an image in Redmine: Textile `!{width:50%}filename.png!` (max 50% width; never bare `!filename.png!`).
+
+## New ticket subject
+
+- Every **new** issue subject must start with `[TAG]` then a space then the title (e.g. `[AMVARA] foo`, `[KM0] bar`).
+- Default tags ≈90% of the time: **`AMVARA`** or **`KM0`** (UPPERCASE). Other project/customer tags OK when they fit.
+- Never create a ticket without that leading `[…]` prefix. Details: skill + `contexts/redmine/CONTEXT.md`.
 
 ## Note rules
 
@@ -37,5 +44,6 @@ alwaysApply: true
 3. Body: **English ASD-STE100 only** (never mix Spanish/Catalan; paraphrase Discord/operator text). **Textile only** (never Markdown: no `**bold**`, no `[text](url)`, no `#` headings, no fenced code).
 4. Wrap in `{{collapse(Title · Project · cursor-stamp)}}` (mandatory; do not break collapse).
 5. The third title field is the **first 8 hex chars** of the Cursor chat UUID (`cursor_chat_id`), **not** the Redmine issue number and **not** the Discord thread `HHMM`.
+6. Images (only if Luipy asks): always `!{width:50%}…!` (never full-width Textile images).
 
 Ultron is the API behavior reference. Do not copy Ultron secrets.

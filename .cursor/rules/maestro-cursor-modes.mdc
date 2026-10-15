@@ -1,0 +1,27 @@
+---
+description: Discord /ca Cursor ask vs agent mode (no SwitchMode plan)
+alwaysApply: true
+---
+
+# Maestro: Cursor modes in /ca
+
+## Operator keyword
+
+- If the Discord message contains **`ASK MODE`** (any case), Maestro launches `cursor-agent` with `--mode ask` (read-only).
+- Otherwise Maestro forces **agent** for that turn.
+
+## Sticky mode (important)
+
+- CLI `--mode ask|plan` is **sticky** on the Cursor chat store across `--resume`.
+- There is **no** `--mode agent`. Agent is store metadata `mode=default`.
+- Before each non-ask turn, Maestro resets the chat store to `default` so a prior ASK does not leave the thread read-only forever.
+
+## Agent must not
+
+- Call `SwitchMode` to `plan`.
+- Rely on `CreatePlan` alone (Discord only sees `--print` stdout).
+- Call `SwitchMode` at all in `/ca`; ask vs agent is Maestro/CLI-owned.
+
+## Deliver plans as text
+
+Final assistant text (or outbound file). UI plan cards do not reach Discord.

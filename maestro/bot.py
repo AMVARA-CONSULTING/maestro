@@ -39,6 +39,7 @@ from maestro.cursor_agent import (
     call_cursor_agent_session,
     create_cursor_chat,
     resolve_agent_local_bin,
+    wants_ask_mode,
     write_rendered_prompt,
 )
 from maestro.cursor_models import (
@@ -882,6 +883,8 @@ class MaestroBot(discord.Client):
             )
 
         result = None
+        # Sticky across soft-wall checkpoint prompts (those omit ASK MODE text).
+        ask_mode = wants_ask_mode(task)
         try:
             beat.update_detail(
                 f"Running {runner} ({project_id}) · `{choice_id}`"
@@ -926,6 +929,7 @@ class MaestroBot(discord.Client):
                             agent_local_bin=self.settings.agent_local_bin,
                             ollama_base_url=self.settings.ollama_base_url,
                             ollama_api_key=self.settings.ollama_api_key,
+                            cli_mode="ask" if ask_mode else "agent",
                         )
                         break
                     except SoftWallTimeout as e:
@@ -995,9 +999,10 @@ class MaestroBot(discord.Client):
         # Do not scrape agent replies for close-note issue ids (caused hub/exam fan-out).
         # Operator messages are tracked separately when they arrive.
 
+        ask_tag = " · ask" if ask_mode else ""
         header = (
             f"**Maestro /{mode}** · `{self.settings.local_host}` · `{project_id}` · "
-            f"{runner} · `{resolved.label}` · chat `{result.session_id}` · "
+            f"{runner} · `{resolved.label}`{ask_tag} · chat `{result.session_id}` · "
             f"exit {result.exit_code}\n\n"
         )
         body = header + result.discord_text(secret_literals=self._secret_literals())
@@ -1985,6 +1990,7 @@ class MaestroBot(discord.Client):
                 agent_local_bin=self.settings.agent_local_bin,
                 ollama_base_url=self.settings.ollama_base_url,
                 ollama_api_key=self.settings.ollama_api_key,
+                cli_mode="agent",
             )
             parent = self.get_channel(rec.parent_channel_id)
             if not close_resolved.is_ollama:

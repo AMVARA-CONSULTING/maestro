@@ -270,6 +270,7 @@ async def run_nl_router_cursor(
                 "Output exactly one JSON object as specified in the system prompt."
             ),
             timeout_seconds=timeout_seconds,
+            cli_mode="agent",
         )
     finally:
         try:

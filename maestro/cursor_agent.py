@@ -3,19 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import signal
 import shutil
+import sqlite3
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from maestro.sanitize import sanitize_for_discord
 
 logger = logging.getLogger(__name__)
+
+# Operator keyword in the Discord message (case-insensitive substring).
+ASK_MODE_MARKER = "ASK MODE"
+
+# Cursor chat store metadata values (CLI --mode ask → "search"; agent → "default").
+CursorStoreMode = Literal["default", "search", "plan"]
+CliExecutionMode = Literal["agent", "ask"]
 
 
 class AgentCancelled(Exception):
@@ -117,6 +127,94 @@ def agent_subprocess_env() -> dict[str, str]:
     env = os.environ.copy()
     env["MAESTRO_AGENT"] = "1"
     return env
+
+
+def wants_ask_mode(text: str) -> bool:
+    """True when the operator message contains the ``ASK MODE`` keyword."""
+    return ASK_MODE_MARKER.casefold() in (text or "").casefold()
+
+
+def resolve_cli_execution_mode(
+    user_request: str,
+    *,
+    cli_mode: CliExecutionMode | None = None,
+) -> CliExecutionMode:
+    """Resolve ask vs agent for one cursor-agent invocation.
+
+    Explicit ``cli_mode`` wins. Otherwise detect ``ASK MODE`` in ``user_request``.
+    """
+    if cli_mode in ("agent", "ask"):
+        return cli_mode
+    return "ask" if wants_ask_mode(user_request) else "agent"
+
+
+def cursor_chats_root() -> Path:
+    """Directory that holds per-chat ``store.db`` trees (``~/.cursor/chats``)."""
+    override = os.environ.get("CURSOR_CHATS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".cursor" / "chats"
+
+
+def find_cursor_chat_stores(chat_id: str) -> list[Path]:
+    """Return ``store.db`` paths for a Cursor chat id (usually one)."""
+    cid = (chat_id or "").strip()
+    if not cid or "/" in cid or cid in (".", ".."):
+        return []
+    root = cursor_chats_root()
+    if not root.is_dir():
+        return []
+    return sorted(root.glob(f"*/{cid}/store.db"))
+
+
+def set_cursor_chat_store_mode(chat_id: str, mode: CursorStoreMode) -> int:
+    """Force sticky CLI mode in chat ``store.db`` meta.
+
+    cursor-agent persists ``--mode ask|plan`` on the chat. There is no
+    ``--mode agent`` flag; agent is metadata ``mode=default``. Returns how many
+    store files were updated (0 if chat/store missing yet).
+    """
+    if mode not in ("default", "search", "plan"):
+        raise ValueError(f"unsupported store mode: {mode!r}")
+    updated = 0
+    for db_path in find_cursor_chat_stores(chat_id):
+        try:
+            con = sqlite3.connect(str(db_path))
+            try:
+                row = con.execute("SELECT key, value FROM meta LIMIT 1").fetchone()
+                if not row:
+                    continue
+                key, value = row
+                raw = bytes.fromhex(value) if isinstance(value, str) else bytes(value)
+                meta = json.loads(raw.decode("utf-8"))
+                if not isinstance(meta, dict):
+                    continue
+                if meta.get("mode") == mode:
+                    updated += 1
+                    continue
+                meta["mode"] = mode
+                new_raw = json.dumps(meta, separators=(",", ":")).encode("utf-8")
+                con.execute(
+                    "UPDATE meta SET value=? WHERE key=?",
+                    (new_raw.hex(), key),
+                )
+                con.commit()
+                updated += 1
+                logger.info(
+                    "cursor chat store mode set chat=%s mode=%s path=%s",
+                    chat_id,
+                    mode,
+                    db_path,
+                )
+            finally:
+                con.close()
+        except Exception:
+            logger.exception(
+                "failed to set cursor chat store mode chat=%s path=%s",
+                chat_id,
+                db_path,
+            )
+    return updated
 
 
 def resolve_cursor_agent_bin(bin_path: str) -> str:
@@ -256,6 +354,7 @@ async def call_cursor_agent_session(
     agent_local_bin: str = "",
     ollama_base_url: str = "http://127.0.0.1:11434",
     ollama_api_key: str = "ollama",
+    cli_mode: CliExecutionMode | None = None,
 ) -> CursorAgentResult:
     if not user_request.strip():
         raise ValueError("user_request must not be empty")
@@ -276,6 +375,7 @@ async def call_cursor_agent_session(
     local_id = uuid4().hex[:12]
     chat_label = resume_chat_id or local_id
     started = datetime.now(timezone.utc)
+    execution_mode = resolve_cli_execution_mode(user_request, cli_mode=cli_mode)
     if proc_slot is not None:
         proc_slot.local_id = local_id
         if proc_slot.cancelled:
@@ -299,6 +399,15 @@ async def call_cursor_agent_session(
             parts.extend(["", "### Session context", "", session_context.strip()])
         full_prompt = "\n".join(parts)
 
+    # --mode ask|plan sticks on the chat store across --resume. CLI has no
+    # --mode agent; clear sticky ask/plan back to metadata default before agent runs.
+    store_mode_writes = 0
+    if resume_chat_id:
+        if execution_mode == "ask":
+            store_mode_writes = set_cursor_chat_store_mode(resume_chat_id, "search")
+        else:
+            store_mode_writes = set_cursor_chat_store_mode(resume_chat_id, "default")
+
     log_dir = state_dir / "cursor-agent"
     log_dir.mkdir(parents=True, exist_ok=True)
     stamp = started.strftime("%Y%m%dT%H%M%SZ")
@@ -311,6 +420,8 @@ async def call_cursor_agent_session(
                 f"resume_chat_id={resume_chat_id or ''}",
                 f"backend={backend_id}",
                 f"model={model_id}",
+                f"cli_mode={execution_mode}",
+                f"store_mode_writes={store_mode_writes}",
                 f"started_utc={started.isoformat()}",
                 f"workspace={workspace}",
                 f"prompt={prompt_path}",
@@ -326,7 +437,10 @@ async def call_cursor_agent_session(
     )
 
     # Always pass --model (even Auto) so the CLI sticky default cannot leak across runs.
+    # Never pass --mode plan (Discord cannot see CreatePlan UI cards).
     cmd = [binary, "--yolo", "--print", "--trust", "--model", model_id]
+    if execution_mode == "ask":
+        cmd.extend(["--mode", "ask"])
     if use_ollama:
         cmd.extend(
             [
@@ -341,10 +455,11 @@ async def call_cursor_agent_session(
         cmd.extend(["--resume", resume_chat_id])
     cmd.extend(["--workspace", str(workspace), full_prompt])
     logger.info(
-        "%s local=%s backend=%s resume=%s model=%s workspace=%s",
+        "%s local=%s backend=%s cli_mode=%s resume=%s model=%s workspace=%s",
         runner_name,
         local_id,
         backend_id,
+        execution_mode,
         resume_chat_id or "-",
         model_id,
         workspace,

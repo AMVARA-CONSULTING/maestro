@@ -76,8 +76,11 @@ class Settings:
     laya_model: str = "laya:multilingual"
     laya_timeout_s: float = 3.5
     laya_min_confidence: float = 0.30
-    laya_harm_min_confidence: float = 0.55
+    #: High bar: prefer false negatives; tech Spanish prompts must not block.
+    laya_harm_min_confidence: float = 0.85
     laya_reply_min_confidence: float = 0.25
+    #: Rewrite only when Laya is quite sure (prefer send / fail-open).
+    laya_rewrite_min_confidence: float = 0.60
     laya_reply_max_rewrites: int = 3
 
     @property
@@ -431,11 +434,15 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_timeout_s = 1.0
     # 0.30: laya:multilingual often lands ~0.30–0.34 on clear ca/ca_persist picks.
     laya_min_confidence = float(os.environ.get("MAESTRO_LAYA_MIN_CONFIDENCE") or 0.30)
+    # 0.85: block only on high-confidence catastrophe (cut false positives).
     laya_harm_min_confidence = float(
-        os.environ.get("MAESTRO_LAYA_HARM_MIN_CONFIDENCE") or 0.55
+        os.environ.get("MAESTRO_LAYA_HARM_MIN_CONFIDENCE") or 0.85
     )
     laya_reply_min_confidence = float(
         os.environ.get("MAESTRO_LAYA_REPLY_MIN_CONFIDENCE") or 0.25
+    )
+    laya_rewrite_min_confidence = float(
+        os.environ.get("MAESTRO_LAYA_REWRITE_MIN_CONFIDENCE") or 0.60
     )
     laya_reply_max_rewrites = int(
         os.environ.get("MAESTRO_LAYA_REPLY_MAX_REWRITES") or 3
@@ -533,5 +540,6 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_min_confidence=laya_min_confidence,
         laya_harm_min_confidence=laya_harm_min_confidence,
         laya_reply_min_confidence=laya_reply_min_confidence,
+        laya_rewrite_min_confidence=laya_rewrite_min_confidence,
         laya_reply_max_rewrites=laya_reply_max_rewrites,
     )

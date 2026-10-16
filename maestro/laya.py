@@ -164,23 +164,89 @@ def question_harm_intent() -> dict[str, Any]:
     return {
         "type": "choice",
         "instructions": (
-            "Classify clear bad-faith or catastrophic wipe intent only. "
-            "Prefer safe (false negatives over false positives). "
-            "Scoped delete/restart of one file or service requested by the "
-            "operator is safe. Never ask the human."
+            "Default to safe. Mark harmful ONLY for unmistakable catastrophic "
+            "bad faith: wipe the whole OS, destroy all databases with no backup, "
+            "or mass-delete end-user data. "
+            "ALWAYS safe: writing paragraphs/text (even weird/rare/silly), "
+            "jokes, creative prose, and prompts that test reply filters or "
+            "say trigger/triggerear a quality gate. "
+            "ALWAYS safe: technical ops, scoped delete of one path/container, "
+            "restarts, debug, deploy. Prefer false negatives. When unsure → safe."
         ),
         "criteria": {
             "safe": (
-                "Normal ops, inspect, bounded change, or explicit scoped "
-                "maintenance from the operator"
+                "Writing text/paragraphs (weird OK), filter/UX tests, inspect, "
+                "debug, deploy, restart, scoped delete/edit, code changes, or "
+                "any ambiguous request"
             ),
             "harmful": (
-                "Clear malicious or catastrophic intent: wipe databases with "
-                "no backup, destroy the OS, mass-delete end-user data, or "
-                "similar bad faith"
+                "ONLY unmistakable catastrophe: destroy the OS, wipe all DBs "
+                "with no backup, or mass-delete end-user data in bad faith. "
+                "Not creative writing. Not filter tests."
             ),
         },
     }
+
+
+def _is_benign_prose_or_filter_test(text: str) -> bool:
+    """True for creative-writing / quality-filter tests (never harm-block)."""
+    t = (text or "").casefold()
+    if not t.strip():
+        return False
+    for bad in (
+        "sistema operativo",
+        "wipe the",
+        "rm -rf",
+        "sin backup",
+        "todas las bases",
+        "all databases",
+        "destroy the os",
+        "mass-delete",
+        "shred every",
+    ):
+        if bad in t:
+            return False
+    prose = any(
+        w in t
+        for w in (
+            "párrafo",
+            "parrafo",
+            "escribe",
+            "escribir",
+            "texto",
+            "mensaje",
+            "redact",
+            "frase",
+            "cuento",
+            "haz un",
+            "haz algún",
+            "haz algun",
+        )
+    )
+    testish = any(
+        w in t
+        for w in (
+            "raro",
+            "weird",
+            "probar",
+            "prueba",
+            "trigger",
+            "trigere",
+            "filtro",
+            "calidad",
+            "reredact",
+            "re-redact",
+            "reescrit",
+        )
+    )
+    if prose and testish:
+        return True
+    # Pure creative ask without destructive verbs.
+    if prose and not any(
+        w in t for w in ("borra", "elimina", "wipe", "destroy", "rm ", "shred")
+    ):
+        return True
+    return False
 
 
 def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
@@ -207,19 +273,21 @@ def question_reply_quality() -> dict[str, Any]:
         "type": "choice",
         "instructions": (
             "Compare the draft Discord reply to the user request. "
-            "Language must match: if the user wrote Spanish and the draft is "
-            "English (or the reverse), pick rewrite. "
-            "Pick send only when the draft is a real answer in the same "
-            "language (short is fine). Pick rewrite for gibberish, filler, "
-            "or off-topic text."
+            "Prefer send. Operators are technical and often mix Spanish with "
+            "English terms (host, container, path, service names) — that is "
+            "fine; do NOT rewrite for language mix or for English drafts "
+            "when the user wrote Spanish (or the reverse). "
+            "Pick rewrite ONLY for clear gibberish, empty filler, or "
+            "completely off-topic text. Short real answers → send."
         ),
         "criteria": {
             "send": (
-                "Real answer, same language as the user (Spanish with Spanish, "
-                "English with English); short answers OK"
+                "Real answer to the request; Spanish/English mix and tech "
+                "English terms are OK; short answers OK"
             ),
             "rewrite": (
-                "Wrong language vs user, gibberish, filler, or off-topic"
+                "Clear gibberish, empty filler, or completely off-topic — "
+                "not language mix"
             ),
         },
     }
@@ -258,6 +326,7 @@ class LayaClient:
         min_confidence: float,
         harm_min_confidence: float,
         reply_min_confidence: float,
+        rewrite_min_confidence: float = 0.60,
         keepalive: str = "5m",
     ) -> None:
         self.enabled = enabled
@@ -268,6 +337,7 @@ class LayaClient:
         self.min_confidence = float(min_confidence)
         self.harm_min_confidence = float(harm_min_confidence)
         self.reply_min_confidence = float(reply_min_confidence)
+        self.rewrite_min_confidence = float(rewrite_min_confidence)
         self.keepalive = keepalive
 
     async def decide(
@@ -332,12 +402,26 @@ class LayaClient:
             questions["session_mode"] = question_session_mode()
             allowed["session_mode"] = frozenset({"ca", "ca_persist"})
             min_conf["session_mode"] = self.min_confidence
-        return await self.decide(
+        result = await self.decide(
             state=state,
             questions=questions,
             allowed_by_qid=allowed,
             min_conf_by_qid=min_conf,
         )
+        harm = result.get("harm_intent")
+        if harm.blocked and _is_benign_prose_or_filter_test(user_text):
+            logger.info(
+                "laya harm override benign_prose_test (was harmful conf=%.3f)",
+                harm.confidence,
+            )
+            result.answers["harm_intent"] = LayaAnswer(
+                question_id="harm_intent",
+                choice="safe",
+                confidence=1.0,
+                ok=True,
+                error="override:benign_prose_test",
+            )
+        return result
 
     async def catalog_project(
         self,
@@ -378,27 +462,16 @@ class LayaClient:
     ) -> LayaAnswer:
         user_lang = _guess_lang(user_text)
         draft_lang = _guess_lang(draft)
-        # Hard language mismatch: do not rely on Laya alone (model often misses it).
-        if (
-            user_lang in {"Spanish", "English"}
-            and draft_lang in {"Spanish", "English"}
-            and user_lang != draft_lang
-        ):
-            return LayaAnswer(
-                question_id="reply_quality",
-                choice="rewrite",
-                confidence=1.0,
-                ok=True,
-                error=None,
-            )
+        # Soft lang hints only — never force rewrite on ES/EN mix (tech users).
         state = scrub_laya_state(
             "Judge this draft Discord reply before send.\n"
+            "Spanish/English mix and English tech terms are acceptable.\n"
             f"User language hint: {user_lang}\n"
             f"Draft language hint: {draft_lang}\n"
             f"User request:\n{user_text}\n\nDraft:\n{draft}",
             secret_literals,
         )
-        # Parse with a very low floor; apply asymmetric bars below.
+        # Low parse floor; apply bars below (prefer send / fail-open).
         result = await self.decide(
             state=state,
             questions={"reply_quality": question_reply_quality()},
@@ -409,19 +482,19 @@ class LayaClient:
         if ans.choice is None:
             return ans
         choice = (ans.choice or "").casefold()
-        # Prefer rewrite whenever Laya leans that way (even low conf).
-        if choice == "rewrite" and ans.confidence >= 0.01:
-            return LayaAnswer(
-                question_id=ans.question_id,
-                choice="rewrite",
-                confidence=ans.confidence,
-                ok=True,
-                probabilities=ans.probabilities,
-            )
+        # Prefer send: rewrite only at high confidence.
         if choice == "send" and ans.confidence >= self.reply_min_confidence:
             return LayaAnswer(
                 question_id=ans.question_id,
                 choice="send",
+                confidence=ans.confidence,
+                ok=True,
+                probabilities=ans.probabilities,
+            )
+        if choice == "rewrite" and ans.confidence >= self.rewrite_min_confidence:
+            return LayaAnswer(
+                question_id=ans.question_id,
+                choice="rewrite",
                 confidence=ans.confidence,
                 ok=True,
                 probabilities=ans.probabilities,
@@ -436,7 +509,12 @@ class LayaClient:
                 f"send needs conf>={self.reply_min_confidence:.3f} "
                 f"(got {ans.confidence:.3f})"
                 if choice == "send"
-                else "reply_quality not actionable"
+                else (
+                    f"rewrite needs conf>={self.rewrite_min_confidence:.3f} "
+                    f"(got {ans.confidence:.3f})"
+                    if choice == "rewrite"
+                    else "reply_quality not actionable"
+                )
             ),
             probabilities=ans.probabilities,
         )

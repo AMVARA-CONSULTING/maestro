@@ -150,11 +150,17 @@ _LAYA_HARM_BLOCK = (
 )
 _REPLY_REWRITE_PROMPT = (
     "Rewrite the previous Discord reply for the operator. "
-    "Keep the same language as the user. Fix substance, clarity, and tone. "
+    "Match the operator's language; Spanish with English tech terms is fine. "
+    "Fix substance, clarity, and tone. "
     "Do not mention Laya or this rewrite instruction.\n\n"
     "Original user request:\n{user}\n\n"
     "Previous draft:\n{draft}\n"
 )
+
+
+def _laya_score(confidence: float) -> str:
+    """Discord-facing confidence fragment (e.g. ``score 0.82``)."""
+    return f"score {confidence:.2f}"
 _HEARTBEAT_INTERVAL = 8.0
 _CONTEXT_INJECT_MAX = 6000
 _QUEUE_MAX = 5
@@ -316,6 +322,7 @@ class MaestroBot(discord.Client):
             min_confidence=settings.laya_min_confidence,
             harm_min_confidence=settings.laya_harm_min_confidence,
             reply_min_confidence=settings.laya_reply_min_confidence,
+            rewrite_min_confidence=settings.laya_rewrite_min_confidence,
         )
         self.tree = app_commands.CommandTree(self)
         self._register_commands()
@@ -638,10 +645,22 @@ class MaestroBot(discord.Client):
                 harm.confidence,
                 harm.choice,
             )
-            return True, _LAYA_HARM_BLOCK, None
+            return (
+                True,
+                f"{_LAYA_HARM_BLOCK} ({_laya_score(harm.confidence)})",
+                None,
+            )
         status_parts: list[str] = []
         if harm.ok and (harm.choice or "").casefold() == "safe":
-            status_parts.append("Laya decide: safe")
+            status_parts.append(
+                f"Laya decide: safe ({_laya_score(harm.confidence)})"
+            )
+        elif harm.choice:
+            # Decided but below block bar (fail-open) — still show score.
+            status_parts.append(
+                f"Laya decide: {harm.choice} "
+                f"({_laya_score(harm.confidence)}; fail-open)"
+            )
         inv: NLInvoke | None = None
         if include_session_mode:
             mode = result.get("session_mode")
@@ -650,7 +669,10 @@ class MaestroBot(discord.Client):
                     command=mode.choice,
                     args={"text": text.strip() or "(empty message)"},
                 )
-                status_parts.append(f"Laya decide: `/{mode.choice}`")
+                status_parts.append(
+                    f"Laya decide: `/{mode.choice}` "
+                    f"({_laya_score(mode.confidence)})"
+                )
                 logger.info(
                     "laya session_mode choice=%s conf=%.3f",
                     mode.choice,
@@ -663,6 +685,11 @@ class MaestroBot(discord.Client):
                     mode.choice,
                     mode.confidence,
                 )
+                if mode.choice in {"ca", "ca_persist"}:
+                    status_parts.append(
+                        f"Laya decide: `/{mode.choice}` "
+                        f"({_laya_score(mode.confidence)}; fail-open)"
+                    )
         status = " · ".join(status_parts) if status_parts else None
         return False, status, inv
 
@@ -685,7 +712,10 @@ class MaestroBot(discord.Client):
                 if choice.casefold() in {LAYA_UNBOUND, "unbound"}:
                     logger.info("laya catalog_project unbound conf=%.3f", ans.confidence)
                     if notify is not None:
-                        await notify("Laya decide proyecto: `none` (unbound)")
+                        await notify(
+                            "Laya decide proyecto: `none` (unbound) "
+                            f"({_laya_score(ans.confidence)})"
+                        )
                     return self._workspace_for_project(None)
                 project = self.catalog.get(choice)
                 if project is not None:
@@ -697,7 +727,9 @@ class MaestroBot(discord.Client):
                     )
                     if notify is not None:
                         await notify(
-                            f"Laya decide proyecto: `{project.id}` (`{project.host}`)"
+                            f"Laya decide proyecto: `{project.id}` "
+                            f"(`{project.host}`) "
+                            f"({_laya_score(ans.confidence)})"
                         )
                     return self._workspace_for_project(project)
                 logger.info(
@@ -1159,13 +1191,15 @@ class MaestroBot(discord.Client):
                 break
             if rewrite_n >= max_rw:
                 await send_extra(
-                    f"Laya rewrite cap ({max_rw}/{max_rw}) · force-send"
+                    f"Laya rewrite cap ({max_rw}/{max_rw}) · force-send "
+                    f"({_laya_score(rq.confidence)})"
                 )
                 logger.info("laya reply_quality force-send after %s rewrites", max_rw)
                 break
             rewrite_n += 1
             await send_extra(
-                f"Laya ha decidido re-redactar el mensaje ({rewrite_n}/{max_rw})"
+                f"Laya ha decidido re-redactar el mensaje "
+                f"({rewrite_n}/{max_rw} · {_laya_score(rq.confidence)})"
             )
             logger.info(
                 "laya reply_quality rewrite %s/%s conf=%.3f",

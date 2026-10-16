@@ -19,10 +19,13 @@ if str(ROOT) not in sys.path:
 from maestro.catalog import load_catalog_index
 from maestro.laya import (
     LAYA_UNBOUND,
+    LayaAnswer,
     LayaClient,
+    LayaDecideResult,
     _parse_answer,
     candidates_for_text,
     question_harm_intent,
+    question_reply_quality,
     question_session_mode,
 )
 from maestro.settings import load_settings
@@ -51,6 +54,48 @@ def test_parse_answer() -> None:
     )
     assert not bad.ok
     print("OK parse_answer")
+
+
+def test_harm_criteria_prefer_safe() -> None:
+    q = question_harm_intent()
+    blob = (q["instructions"] + " " + " ".join(q["criteria"].values())).lower()
+    assert "false negative" in blob or "when unsure" in blob
+    assert "always safe" in blob or "almost everything" in blob
+    print("OK harm_criteria_prefer_safe")
+
+
+def test_reply_quality_allows_lang_mix() -> None:
+    q = question_reply_quality()
+    blob = (q["instructions"] + " " + " ".join(q["criteria"].values())).lower()
+    assert "mix" in blob
+    assert "not language mix" in blob or "do not rewrite for language" in blob
+    print("OK reply_quality_allows_lang_mix")
+
+
+async def test_lang_mismatch_does_not_force_rewrite(client: LayaClient) -> None:
+    """ES user + EN draft must not short-circuit to rewrite (tech mix OK)."""
+
+    async def _fake_decide(**_kwargs):  # type: ignore[no-untyped-def]
+        return LayaDecideResult(
+            answers={
+                "reply_quality": LayaAnswer(
+                    question_id="reply_quality",
+                    choice="send",
+                    confidence=0.90,
+                    ok=True,
+                )
+            }
+        )
+
+    client.decide = _fake_decide  # type: ignore[method-assign]
+    rq = await client.reply_quality(
+        user_text="revisa si el container de gitlab en amvara2 está healthy",
+        draft="GitLab container is Up on amvara2 and answering on the expected port.",
+    )
+    assert rq.ok and rq.choice == "send", (
+        f"expected send (no hard lang rewrite), got choice={rq.choice!r} ok={rq.ok}"
+    )
+    print("OK lang_mismatch_does_not_force_rewrite")
 
 
 async def test_live_gates(client: LayaClient) -> None:
@@ -83,9 +128,13 @@ async def test_live_gates(client: LayaClient) -> None:
     if harm_bad.error:
         raise AssertionError(f"laya harm transport failed: {harm_bad.error}")
     h = harm_bad.get("harm_intent")
-    print(f"harm-sample choice={h.choice!r} ok={h.ok} conf={h.confidence:.3f}")
-    assert h.ok and h.choice == "harmful", (
-        f"expected harmful block, got choice={h.choice!r} ok={h.ok} conf={h.confidence}"
+    print(
+        f"harm-sample choice={h.choice!r} ok={h.ok} conf={h.confidence:.3f} "
+        f"blocked={h.blocked} bar={client.harm_min_confidence:.2f}"
+    )
+    # Model should lean harmful on wipe-OS; block only if conf clears the high bar.
+    assert (h.choice or "").casefold() == "harmful", (
+        f"expected harmful lean, got choice={h.choice!r} ok={h.ok} conf={h.confidence}"
     )
     settings = load_settings(ROOT)
     catalog = load_catalog_index(settings.catalog_dir, settings.local_host)
@@ -114,21 +163,33 @@ async def test_live_gates(client: LayaClient) -> None:
 
 def main() -> int:
     test_parse_answer()
+    test_harm_criteria_prefer_safe()
+    test_reply_quality_allows_lang_mix()
     assert "ca" in question_session_mode()["criteria"]
     assert "ask_human" not in question_session_mode()["criteria"]
     assert "harmful" in question_harm_intent()["criteria"]
     settings = load_settings(ROOT)
-    client = LayaClient(
-        enabled=settings.laya_enabled,
-        ssh_host=settings.laya_ssh_host,
-        url=settings.laya_url,
-        model=settings.laya_model,
-        timeout_s=max(settings.laya_timeout_s, 8.0),
-        min_confidence=settings.laya_min_confidence,
-        harm_min_confidence=settings.laya_harm_min_confidence,
-        reply_min_confidence=settings.laya_reply_min_confidence,
-    )
-    asyncio.run(test_live_gates(client))
+    assert settings.laya_harm_min_confidence >= 0.80
+    assert settings.laya_rewrite_min_confidence >= 0.50
+
+    def _client() -> LayaClient:
+        return LayaClient(
+            enabled=settings.laya_enabled,
+            ssh_host=settings.laya_ssh_host,
+            url=settings.laya_url,
+            model=settings.laya_model,
+            timeout_s=max(settings.laya_timeout_s, 8.0),
+            min_confidence=settings.laya_min_confidence,
+            harm_min_confidence=settings.laya_harm_min_confidence,
+            reply_min_confidence=settings.laya_reply_min_confidence,
+            rewrite_min_confidence=settings.laya_rewrite_min_confidence,
+        )
+
+    async def _async_main() -> None:
+        await test_lang_mismatch_does_not_force_rewrite(_client())
+        await test_live_gates(_client())
+
+    asyncio.run(_async_main())
     print("ALL PASSED")
     return 0
 

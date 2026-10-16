@@ -58,6 +58,8 @@ from maestro.discord_delivery import deliver_text, send_text
 from maestro.discord_interaction_errors import is_unknown_interaction_error
 from maestro.laya import (
     LAYA_UNBOUND,
+    looks_like_oneshot_qa,
+    looks_like_persist_work,
     LayaClient,
     candidates_for_text,
 )
@@ -148,6 +150,7 @@ _LAYA_HARM_BLOCK = (
     "Laya ha decidido que tu petición es dañina para el sistema. "
     "No arranco el agente."
 )
+# Shown only when MAESTRO_LAYA_HARM_BLOCK=1 (off by default).
 _REPLY_REWRITE_PROMPT = (
     "Rewrite the previous Discord reply for the operator. "
     "Match the operator's language; Spanish with English tech terms is fine. "
@@ -630,37 +633,42 @@ class MaestroBot(discord.Client):
 
         Returns (blocked, status_line, session_invoke_or_none).
         ``session_invoke`` is set only when session_mode is included and Laya ok.
+
+        Harm blocking is **off by default** (``laya_harm_block``): the decide
+        model false-positives normal Spanish ops at high confidence.
         """
         if not self.laya.enabled:
             return False, None, None
+        harm_block = bool(self.settings.laya_harm_block)
         result = await self.laya.entry_gates(
             text,
             include_session_mode=include_session_mode,
+            include_harm=harm_block,
             secret_literals=self._secret_literals(),
         )
-        harm = result.get("harm_intent")
-        if harm.blocked:
-            logger.info(
-                "laya harm block conf=%.3f choice=%s",
-                harm.confidence,
-                harm.choice,
-            )
-            return (
-                True,
-                f"{_LAYA_HARM_BLOCK} ({_laya_score(harm.confidence)})",
-                None,
-            )
         status_parts: list[str] = []
-        if harm.ok and (harm.choice or "").casefold() == "safe":
-            status_parts.append(
-                f"Laya decide: safe ({_laya_score(harm.confidence)})"
-            )
-        elif harm.choice:
-            # Decided but below block bar (fail-open) — still show score.
-            status_parts.append(
-                f"Laya decide: {harm.choice} "
-                f"({_laya_score(harm.confidence)}; fail-open)"
-            )
+        if harm_block:
+            harm = result.get("harm_intent")
+            if harm.blocked:
+                logger.info(
+                    "laya harm block conf=%.3f choice=%s",
+                    harm.confidence,
+                    harm.choice,
+                )
+                return (
+                    True,
+                    f"{_LAYA_HARM_BLOCK} ({_laya_score(harm.confidence)})",
+                    None,
+                )
+            if harm.ok and (harm.choice or "").casefold() == "safe":
+                status_parts.append(
+                    f"Laya decide: safe ({_laya_score(harm.confidence)})"
+                )
+            elif harm.choice:
+                status_parts.append(
+                    f"Laya decide: {harm.choice} "
+                    f"({_laya_score(harm.confidence)}; fail-open)"
+                )
         inv: NLInvoke | None = None
         if include_session_mode:
             mode = result.get("session_mode")
@@ -690,6 +698,18 @@ class MaestroBot(discord.Client):
                         f"Laya decide: `/{mode.choice}` "
                         f"({_laya_score(mode.confidence)}; fail-open)"
                     )
+                # Skip Cursor NL router for clear oneshot Q&A / persist starts.
+                body = text.strip() or "(empty message)"
+                if looks_like_oneshot_qa(text):
+                    inv = NLInvoke(command="ca", args={"text": body})
+                    status_parts.append("session heuristic: `/ca` (oneshot Q&A)")
+                    logger.info("session_mode heuristic ca (oneshot Q&A)")
+                elif looks_like_persist_work(text):
+                    inv = NLInvoke(command="ca_persist", args={"text": body})
+                    status_parts.append(
+                        "session heuristic: `/ca_persist` (multi-turn)"
+                    )
+                    logger.info("session_mode heuristic ca_persist (multi-turn)")
         status = " · ".join(status_parts) if status_parts else None
         return False, status, inv
 

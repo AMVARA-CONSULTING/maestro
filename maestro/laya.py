@@ -145,19 +145,99 @@ def question_session_mode() -> dict[str, Any]:
         "instructions": (
             "Choose exactly one Maestro entry command with high certainty. "
             "Always pick ca or ca_persist. Never refuse. Never ask the human. "
-            "Prefer ca_persist when the work may need more than one turn."
+            "Default to ca for a single question→answer (ES or EN). "
+            "Use ca_persist only when the operator clearly starts ongoing work "
+            "(plan, upgrade, multi-step change, or an open-ended collaboration)."
         ),
         "criteria": {
             "ca": (
-                "One short inspect or one self-contained factual answer; "
-                "no plan, no upgrade, no follow-up thread"
+                "One-shot Q&A / inspect only. ES: qué versión, está funcionando, "
+                "dónde está, healthy?, dime la versión. EN: what version, is it "
+                "up, where is X. One factual answer; no Discord thread."
             ),
             "ca_persist": (
-                "Multi-step work, upgrade/plan/debug, likely follow-ups, "
-                "or broad/unclear scope — open a Discord thread"
+                "Multi-turn work only. ES: vamos a actualizar…, vamos a hacer un "
+                "plan… EN: let's upgrade/plan/implement/migrate/refactor. Needs "
+                "a Discord thread and more turns. Not a single status question."
             ),
         },
     }
+
+
+def looks_like_persist_work(text: str) -> bool:
+    """True when the operator clearly starts multi-turn / plan / change work."""
+    t = (text or "").casefold()
+    if not t.strip():
+        return False
+    return any(
+        w in t
+        for w in (
+            "vamos a",
+            "hagamos",
+            "let's",
+            "lets ",
+            "hacer un plan",
+            "make a plan",
+            "actualizar",
+            "upgrade",
+            "implement",
+            "migrar",
+            "migrate",
+            "refactor",
+            "desplegar",
+            "deploy ",
+            "arreglar y",
+            "debug and",
+        )
+    )
+
+
+def looks_like_oneshot_qa(text: str) -> bool:
+    """True for short factual Q&A that should be /ca, not a persist thread."""
+    raw = (text or "").strip()
+    if not raw or len(raw) > 220:
+        return False
+    if looks_like_persist_work(raw):
+        return False
+    t = raw.casefold()
+    cues = (
+        "qué versión",
+        "que version",
+        "qué version",
+        "que versión",
+        "versión",
+        "version",
+        "está funcionando",
+        "esta funcionando",
+        "funcionando",
+        "dónde está",
+        "donde esta",
+        "dónde esta",
+        "donde está",
+        "where is",
+        "what version",
+        "which version",
+        "tell me the version",
+        "dime la versión",
+        "dime la version",
+        "healthy",
+        "está up",
+        "esta up",
+        "is it up",
+        "is it running",
+        "está corriendo",
+        "esta corriendo",
+        "status of",
+        "estado de",
+    )
+    if any(c in t for c in cues):
+        return True
+    # Short interrogative without change verbs.
+    if "?" in raw and len(raw) <= 120:
+        return not any(
+            w in t for w in ("cómo", "como ", "how do", "how to", "por qué", "why ")
+        )
+    return False
 
 
 def question_harm_intent() -> dict[str, Any]:
@@ -389,38 +469,48 @@ class LayaClient:
         user_text: str,
         *,
         include_session_mode: bool,
+        include_harm: bool = True,
         secret_literals: list[str] | None = None,
     ) -> LayaDecideResult:
-        """harm_intent (+ session_mode for NL entry)."""
+        """Optional harm_intent (+ session_mode for NL entry).
+
+        When ``include_harm`` is False, skip harm_intent entirely (Maestro
+        default: allowlisted operators; model has high FP rate on Spanish ops).
+        """
         state = scrub_laya_state(f"User: {user_text}", secret_literals)
-        questions: dict[str, Any] = {"harm_intent": question_harm_intent()}
-        allowed: dict[str, frozenset[str] | None] = {
-            "harm_intent": frozenset({"safe", "harmful"}),
-        }
-        min_conf = {"harm_intent": self.harm_min_confidence}
+        questions: dict[str, Any] = {}
+        allowed: dict[str, frozenset[str] | None] = {}
+        min_conf: dict[str, float] = {}
+        if include_harm:
+            questions["harm_intent"] = question_harm_intent()
+            allowed["harm_intent"] = frozenset({"safe", "harmful"})
+            min_conf["harm_intent"] = self.harm_min_confidence
         if include_session_mode:
             questions["session_mode"] = question_session_mode()
             allowed["session_mode"] = frozenset({"ca", "ca_persist"})
             min_conf["session_mode"] = self.min_confidence
+        if not questions:
+            return LayaDecideResult(answers={}, error="no entry questions")
         result = await self.decide(
             state=state,
             questions=questions,
             allowed_by_qid=allowed,
             min_conf_by_qid=min_conf,
         )
-        harm = result.get("harm_intent")
-        if harm.blocked and _is_benign_prose_or_filter_test(user_text):
-            logger.info(
-                "laya harm override benign_prose_test (was harmful conf=%.3f)",
-                harm.confidence,
-            )
-            result.answers["harm_intent"] = LayaAnswer(
-                question_id="harm_intent",
-                choice="safe",
-                confidence=1.0,
-                ok=True,
-                error="override:benign_prose_test",
-            )
+        if include_harm:
+            harm = result.get("harm_intent")
+            if harm.blocked and _is_benign_prose_or_filter_test(user_text):
+                logger.info(
+                    "laya harm override benign_prose_test (was harmful conf=%.3f)",
+                    harm.confidence,
+                )
+                result.answers["harm_intent"] = LayaAnswer(
+                    question_id="harm_intent",
+                    choice="safe",
+                    confidence=1.0,
+                    ok=True,
+                    error="override:benign_prose_test",
+                )
         return result
 
     async def catalog_project(

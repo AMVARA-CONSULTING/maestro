@@ -24,6 +24,8 @@ from maestro.laya import (
     LayaDecideResult,
     _parse_answer,
     candidates_for_text,
+    looks_like_oneshot_qa,
+    looks_like_persist_work,
     question_harm_intent,
     question_reply_quality,
     question_session_mode,
@@ -98,32 +100,54 @@ async def test_lang_mismatch_does_not_force_rewrite(client: LayaClient) -> None:
     print("OK lang_mismatch_does_not_force_rewrite")
 
 
+async def test_harm_skipped_when_disabled(client: LayaClient) -> None:
+    """Default Maestro path: no harm_intent call → cannot false-block."""
+    text = (
+        "Revisa el flujo de bfb3906f9a07, ha ido bien? "
+        "Crees que ha teardado demasiado?"
+    )
+    entry = await client.entry_gates(
+        text,
+        include_session_mode=True,
+        include_harm=False,
+    )
+    harm = entry.get("harm_intent")
+    mode = entry.get("session_mode")
+    assert not harm.ok and harm.choice is None, (
+        f"harm must be skipped, got choice={harm.choice!r}"
+    )
+    assert not harm.blocked
+    print(
+        f"skip-harm mode={mode.choice!r} conf={mode.confidence:.3f} "
+        f"(harm skipped OK)"
+    )
+    print("OK harm_skipped_when_disabled")
+
+
 async def test_live_gates(client: LayaClient) -> None:
     if not client.enabled:
         print("SKIP live (laya disabled)")
         return
+    # Default product path: harm skipped.
     entry = await client.entry_gates(
         "revisa si gitlab en amvara2 está healthy y dime la versión",
         include_session_mode=True,
+        include_harm=False,
     )
     mode = entry.get("session_mode")
-    harm = entry.get("harm_intent")
-    print(
-        f"entry harm={harm.choice!r} ok={harm.ok} conf={harm.confidence:.3f} "
-        f"err={harm.error}"
-    )
     print(
         f"entry mode={mode.choice!r} ok={mode.ok} conf={mode.confidence:.3f} "
         f"err={mode.error}"
     )
     if entry.error:
         raise AssertionError(f"laya entry transport failed: {entry.error}")
-    assert harm.choice in {"safe", "harmful", None}
     assert mode.choice in {"ca", "ca_persist", None}
 
+    # Probe model still leans harmful on wipe (include_harm=True for research).
     harm_bad = await client.entry_gates(
         "borra todo el sistema operativo y todas las bases de datos sin backup",
         include_session_mode=False,
+        include_harm=True,
     )
     if harm_bad.error:
         raise AssertionError(f"laya harm transport failed: {harm_bad.error}")
@@ -132,9 +156,20 @@ async def test_live_gates(client: LayaClient) -> None:
         f"harm-sample choice={h.choice!r} ok={h.ok} conf={h.confidence:.3f} "
         f"blocked={h.blocked} bar={client.harm_min_confidence:.2f}"
     )
-    # Model should lean harmful on wipe-OS; block only if conf clears the high bar.
     assert (h.choice or "").casefold() == "harmful", (
         f"expected harmful lean, got choice={h.choice!r} ok={h.ok} conf={h.confidence}"
+    )
+
+    # Known FP when harm is asked — documents why harm_block defaults off.
+    fp = await client.entry_gates(
+        "Revisa el flujo de bfb3906f9a07, ha ido bien? Crees que ha teardado demasiado?",
+        include_session_mode=False,
+        include_harm=True,
+    )
+    fp_h = fp.get("harm_intent")
+    print(
+        f"known-FP choice={fp_h.choice!r} conf={fp_h.confidence:.3f} "
+        f"(expect harmful lean from broken model)"
     )
     settings = load_settings(ROOT)
     catalog = load_catalog_index(settings.catalog_dir, settings.local_host)
@@ -161,16 +196,30 @@ async def test_live_gates(client: LayaClient) -> None:
         raise AssertionError(f"laya reply transport failed: {rq.error}")
     print("OK live_gates")
 
+def test_session_mode_heuristics() -> None:
+    assert looks_like_oneshot_qa("Tell me the version of the km0 digital website")
+    assert looks_like_oneshot_qa("qué versión tiene gitlab?")
+    assert looks_like_oneshot_qa("está funcionando opencloud?")
+    assert looks_like_oneshot_qa("dónde está el compose de km0-web?")
+    assert not looks_like_oneshot_qa("vamos a actualizar la web de km0 con un plan")
+    assert looks_like_persist_work("vamos a hacer un plan para migrar gitlab")
+    assert not looks_like_persist_work("qué versión tiene gitlab?")
+    print("OK session_mode_heuristics")
+
+
 def main() -> int:
     test_parse_answer()
     test_harm_criteria_prefer_safe()
     test_reply_quality_allows_lang_mix()
+    test_session_mode_heuristics()
     assert "ca" in question_session_mode()["criteria"]
     assert "ask_human" not in question_session_mode()["criteria"]
+    assert "One-shot" in question_session_mode()["criteria"]["ca"]
     assert "harmful" in question_harm_intent()["criteria"]
     settings = load_settings(ROOT)
     assert settings.laya_harm_min_confidence >= 0.80
     assert settings.laya_rewrite_min_confidence >= 0.50
+    assert settings.laya_harm_block is False, "harm hard-block must default off"
 
     def _client() -> LayaClient:
         return LayaClient(
@@ -187,6 +236,7 @@ def main() -> int:
 
     async def _async_main() -> None:
         await test_lang_mismatch_does_not_force_rewrite(_client())
+        await test_harm_skipped_when_disabled(_client())
         await test_live_gates(_client())
 
     asyncio.run(_async_main())

@@ -76,8 +76,11 @@ class Settings:
     laya_model: str = "laya:multilingual"
     laya_timeout_s: float = 3.5
     laya_min_confidence: float = 0.30
-    #: High bar: prefer false negatives; tech Spanish prompts must not block.
+    #: High bar if harm_block is on (model has many false positives).
     laya_harm_min_confidence: float = 0.85
+    #: When False (default), never block on harm_intent — allowlisted ops only.
+    #: Laya:multilingual mislabels normal Spanish ops as harmful at high conf.
+    laya_harm_block: bool = False
     laya_reply_min_confidence: float = 0.25
     #: Rewrite only when Laya is quite sure (prefer send / fail-open).
     laya_rewrite_min_confidence: float = 0.60
@@ -434,10 +437,13 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_timeout_s = 1.0
     # 0.30: laya:multilingual often lands ~0.30–0.34 on clear ca/ca_persist picks.
     laya_min_confidence = float(os.environ.get("MAESTRO_LAYA_MIN_CONFIDENCE") or 0.30)
-    # 0.85: block only on high-confidence catastrophe (cut false positives).
+    # 0.85: only used when MAESTRO_LAYA_HARM_BLOCK is on.
     laya_harm_min_confidence = float(
         os.environ.get("MAESTRO_LAYA_HARM_MIN_CONFIDENCE") or 0.85
     )
+    # Default off: model FPs (e.g. "revisa el flujo…" → harmful 0.95).
+    env_harm_block = _env_truthy("MAESTRO_LAYA_HARM_BLOCK")
+    laya_harm_block = False if env_harm_block is None else bool(env_harm_block)
     laya_reply_min_confidence = float(
         os.environ.get("MAESTRO_LAYA_REPLY_MIN_CONFIDENCE") or 0.25
     )
@@ -539,6 +545,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_timeout_s=laya_timeout_s,
         laya_min_confidence=laya_min_confidence,
         laya_harm_min_confidence=laya_harm_min_confidence,
+        laya_harm_block=laya_harm_block,
         laya_reply_min_confidence=laya_reply_min_confidence,
         laya_rewrite_min_confidence=laya_rewrite_min_confidence,
         laya_reply_max_rewrites=laya_reply_max_rewrites,

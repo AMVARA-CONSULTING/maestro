@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b9b4a179-9a50-4ac4-9c5b-05a620a351ba",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.json",
+  "output": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.html",
+  "specification": {
+    "sha256": "5c061e71acad7536506b389cb204806d75dc392cc27f7c1460daa77efcba528a",
+    "bytes": 7008
+  },
+  "artifact": {
+    "sha256": "1af575c783f1a82a5db6b6f152b9322379350c95fe01828918a8da3c5ac645fb",
+    "bytes": 781658
+  }
+}

@@ -68,6 +68,17 @@ class Settings:
     redmine_default_issue_id: int | None = None
     #: Idle days before persist threads auto-/thread_end. 0 disables.
     thread_idle_ttl_days: int = 15
+    #: Laya (amvara8 ollaya) decide gates.
+    laya_enabled: bool = True
+    laya_ssh_host: str = "amvara8"
+    #: Optional direct URL (e.g. tunnel). Empty → SSH + curl on laya_ssh_host.
+    laya_url: str = ""
+    laya_model: str = "laya:multilingual"
+    laya_timeout_s: float = 3.5
+    laya_min_confidence: float = 0.35
+    laya_harm_min_confidence: float = 0.55
+    laya_reply_min_confidence: float = 0.25
+    laya_reply_max_rewrites: int = 3
 
     @property
     def allowed_user_id(self) -> int:
@@ -406,6 +417,33 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     if thread_idle_ttl_days < 0:
         thread_idle_ttl_days = 0
 
+    env_laya = _env_truthy("MAESTRO_LAYA_ENABLED")
+    laya_enabled = True if env_laya is None else bool(env_laya)
+    laya_ssh_host = (
+        os.environ.get("MAESTRO_LAYA_SSH_HOST") or "amvara8"
+    ).strip() or "amvara8"
+    laya_url = (os.environ.get("MAESTRO_LAYA_URL") or "").strip().rstrip("/")
+    laya_model = (
+        os.environ.get("MAESTRO_LAYA_MODEL") or "laya:multilingual"
+    ).strip() or "laya:multilingual"
+    laya_timeout_s = float(os.environ.get("MAESTRO_LAYA_TIMEOUT_S") or 3.5)
+    if laya_timeout_s < 1.0:
+        laya_timeout_s = 1.0
+    laya_min_confidence = float(os.environ.get("MAESTRO_LAYA_MIN_CONFIDENCE") or 0.35)
+    laya_harm_min_confidence = float(
+        os.environ.get("MAESTRO_LAYA_HARM_MIN_CONFIDENCE") or 0.55
+    )
+    laya_reply_min_confidence = float(
+        os.environ.get("MAESTRO_LAYA_REPLY_MIN_CONFIDENCE") or 0.25
+    )
+    laya_reply_max_rewrites = int(
+        os.environ.get("MAESTRO_LAYA_REPLY_MAX_REWRITES") or 3
+    )
+    if laya_reply_max_rewrites < 0:
+        laya_reply_max_rewrites = 0
+    if laya_reply_max_rewrites > 5:
+        laya_reply_max_rewrites = 5
+
     homes = _load_homes(discord_cfg if isinstance(discord_cfg, dict) else {})
     primary = homes[0] if homes else DiscordHome(guild_id=0, channel_id=0)
     discord_cfg_dict = discord_cfg if isinstance(discord_cfg, dict) else {}
@@ -486,4 +524,13 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         redmine_api_key=redmine_api_key,
         redmine_default_issue_id=redmine_default_issue_id,
         thread_idle_ttl_days=thread_idle_ttl_days,
+        laya_enabled=laya_enabled,
+        laya_ssh_host=laya_ssh_host,
+        laya_url=laya_url,
+        laya_model=laya_model,
+        laya_timeout_s=laya_timeout_s,
+        laya_min_confidence=laya_min_confidence,
+        laya_harm_min_confidence=laya_harm_min_confidence,
+        laya_reply_min_confidence=laya_reply_min_confidence,
+        laya_reply_max_rewrites=laya_reply_max_rewrites,
     )

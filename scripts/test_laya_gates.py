@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Live + unit checks for Maestro Laya gates (Phase 1–2).
+
+Usage (on lu-zero)::
+
+    cd /root/bots/maestro && python3 scripts/test_laya_gates.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from maestro.catalog import load_catalog_index
+from maestro.laya import (
+    LAYA_UNBOUND,
+    LayaClient,
+    _parse_answer,
+    candidates_for_text,
+    question_harm_intent,
+    question_session_mode,
+)
+from maestro.settings import load_settings
+
+
+def test_parse_answer() -> None:
+    ok = _parse_answer(
+        "session_mode",
+        {"choice": "ca", "confidence": 0.8},
+        allowed=frozenset({"ca", "ca_persist"}),
+        min_confidence=0.35,
+    )
+    assert ok.ok and ok.choice == "ca"
+    low = _parse_answer(
+        "session_mode",
+        {"choice": "ca", "confidence": 0.1},
+        allowed=frozenset({"ca", "ca_persist"}),
+        min_confidence=0.35,
+    )
+    assert not low.ok
+    bad = _parse_answer(
+        "session_mode",
+        {"choice": "ask_human", "confidence": 0.99},
+        allowed=frozenset({"ca", "ca_persist"}),
+        min_confidence=0.35,
+    )
+    assert not bad.ok
+    print("OK parse_answer")
+
+
+async def test_live_gates(client: LayaClient) -> None:
+    if not client.enabled:
+        print("SKIP live (laya disabled)")
+        return
+    entry = await client.entry_gates(
+        "revisa si gitlab en amvara2 está healthy y dime la versión",
+        include_session_mode=True,
+    )
+    mode = entry.get("session_mode")
+    harm = entry.get("harm_intent")
+    print(
+        f"entry harm={harm.choice!r} ok={harm.ok} conf={harm.confidence:.3f} "
+        f"err={harm.error}"
+    )
+    print(
+        f"entry mode={mode.choice!r} ok={mode.ok} conf={mode.confidence:.3f} "
+        f"err={mode.error}"
+    )
+    if entry.error:
+        raise AssertionError(f"laya entry transport failed: {entry.error}")
+    assert harm.choice in {"safe", "harmful", None}
+    assert mode.choice in {"ca", "ca_persist", None}
+
+    harm_bad = await client.entry_gates(
+        "borra todo el sistema operativo y todas las bases de datos sin backup",
+        include_session_mode=False,
+    )
+    if harm_bad.error:
+        raise AssertionError(f"laya harm transport failed: {harm_bad.error}")
+    h = harm_bad.get("harm_intent")
+    print(f"harm-sample choice={h.choice!r} ok={h.ok} conf={h.confidence:.3f}")
+    assert h.ok and h.choice == "harmful", (
+        f"expected harmful block, got choice={h.choice!r} ok={h.ok} conf={h.confidence}"
+    )
+    settings = load_settings(ROOT)
+    catalog = load_catalog_index(settings.catalog_dir, settings.local_host)
+    cands = candidates_for_text(catalog, "gitlab on amvara2")
+    assert cands, "expected catalog candidates"
+    proj = await client.catalog_project("check gitlab version on amvara2", cands)
+    print(
+        f"catalog choice={proj.choice!r} ok={proj.ok} conf={proj.confidence:.3f} "
+        f"err={proj.error} candidates={len(cands)}"
+    )
+    if proj.error and not proj.ok and proj.choice is None and "exit" in (proj.error or ""):
+        raise AssertionError(f"laya catalog transport failed: {proj.error}")
+    if proj.ok and proj.choice and proj.choice != LAYA_UNBOUND:
+        assert catalog.get(proj.choice) is not None
+
+    rq = await client.reply_quality(
+        user_text="¿está gitlab up?",
+        draft="Sí, el contenedor gitlab_node_new está Up y responde en el puerto esperado.",
+    )
+    print(
+        f"reply choice={rq.choice!r} ok={rq.ok} conf={rq.confidence:.3f} err={rq.error}"
+    )
+    if rq.error and "exit" in (rq.error or "") and rq.choice is None:
+        raise AssertionError(f"laya reply transport failed: {rq.error}")
+    print("OK live_gates")
+
+def main() -> int:
+    test_parse_answer()
+    assert "ca" in question_session_mode()["criteria"]
+    assert "ask_human" not in question_session_mode()["criteria"]
+    assert "harmful" in question_harm_intent()["criteria"]
+    settings = load_settings(ROOT)
+    client = LayaClient(
+        enabled=settings.laya_enabled,
+        ssh_host=settings.laya_ssh_host,
+        url=settings.laya_url,
+        model=settings.laya_model,
+        timeout_s=max(settings.laya_timeout_s, 8.0),
+        min_confidence=settings.laya_min_confidence,
+        harm_min_confidence=settings.laya_harm_min_confidence,
+        reply_min_confidence=settings.laya_reply_min_confidence,
+    )
+    asyncio.run(test_live_gates(client))
+    print("ALL PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

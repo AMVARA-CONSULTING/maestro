@@ -56,6 +56,11 @@ from maestro.cursor_usage import (
 from maestro.ollama_tunnel import ensure_ollama_reachable
 from maestro.discord_delivery import deliver_text, send_text
 from maestro.discord_interaction_errors import is_unknown_interaction_error
+from maestro.laya import (
+    LAYA_UNBOUND,
+    LayaClient,
+    candidates_for_text,
+)
 from maestro.nl_router import (
     NLInvoke,
     NLParseError,
@@ -63,6 +68,7 @@ from maestro.nl_router import (
     run_nl_router_cursor,
     starts_with_bot_mention,
     strip_bot_mention,
+    try_fast_route,
 )
 from maestro.token_alert import (
     TokenAlertCooldown,
@@ -137,6 +143,18 @@ _DENY_RESTART = "`/restart_maestro` is **Luipy only**."
 _CA_PROMPT = "ca-lu-zero.md"
 _DISCORD_MSG_MAX = 2000
 _NL_STATUS_ROUTING = "Routing your message…"
+_LAYA_STATUS_CONSULT = "Maestro consultando a Laya…"
+_LAYA_HARM_BLOCK = (
+    "Laya ha decidido que tu petición es dañina para el sistema. "
+    "No arranco el agente."
+)
+_REPLY_REWRITE_PROMPT = (
+    "Rewrite the previous Discord reply for the operator. "
+    "Keep the same language as the user. Fix substance, clarity, and tone. "
+    "Do not mention Laya or this rewrite instruction.\n\n"
+    "Original user request:\n{user}\n\n"
+    "Previous draft:\n{draft}\n"
+)
 _HEARTBEAT_INTERVAL = 8.0
 _CONTEXT_INJECT_MAX = 6000
 _QUEUE_MAX = 5
@@ -289,6 +307,16 @@ class MaestroBot(discord.Client):
         self._thread_ttl_tasks: dict[int, asyncio.Task[None]] = {}
         self._attachment_cleanup_task: asyncio.Task[None] | None = None
         self._token_alert_cooldown = TokenAlertCooldown(settings.state_dir)
+        self.laya = LayaClient(
+            enabled=settings.laya_enabled,
+            ssh_host=settings.laya_ssh_host,
+            url=settings.laya_url,
+            model=settings.laya_model,
+            timeout_s=settings.laya_timeout_s,
+            min_confidence=settings.laya_min_confidence,
+            harm_min_confidence=settings.laya_harm_min_confidence,
+            reply_min_confidence=settings.laya_reply_min_confidence,
+        )
         self.tree = app_commands.CommandTree(self)
         self._register_commands()
 
@@ -568,8 +596,12 @@ class MaestroBot(discord.Client):
     def _resolve_workspace(self, text: str) -> tuple[Path, str, ProjectEntry | None]:
         """Return (agent_cwd_on_maestro_host, project_id, project)."""
         project = self._resolve_project(text)
+        return self._workspace_for_project(project)
+
+    def _workspace_for_project(
+        self, project: ProjectEntry | None
+    ) -> tuple[Path, str, ProjectEntry | None]:
         project_id = "none"
-        # Agent always executes on Maestro's host.
         workspace = self.settings.workspace
         if project is not None:
             project_id = project.id
@@ -579,8 +611,106 @@ class MaestroBot(discord.Client):
                         f"Catalog `{project.id}` path missing on disk: `{project.path}`"
                     )
                 workspace = project.path.resolve()
-            # Remote: keep agent cwd on Maestro host (default workspace /root).
         return workspace, project_id, project
+
+    async def _laya_check_harm(
+        self,
+        text: str,
+        *,
+        include_session_mode: bool = False,
+    ) -> tuple[bool, str | None, NLInvoke | None]:
+        """Run entry Laya gates.
+
+        Returns (blocked, status_line, session_invoke_or_none).
+        ``session_invoke`` is set only when session_mode is included and Laya ok.
+        """
+        if not self.laya.enabled:
+            return False, None, None
+        result = await self.laya.entry_gates(
+            text,
+            include_session_mode=include_session_mode,
+            secret_literals=self._secret_literals(),
+        )
+        harm = result.get("harm_intent")
+        if harm.blocked:
+            logger.info(
+                "laya harm block conf=%.3f choice=%s",
+                harm.confidence,
+                harm.choice,
+            )
+            return True, _LAYA_HARM_BLOCK, None
+        status_parts: list[str] = []
+        if harm.ok and (harm.choice or "").casefold() == "safe":
+            status_parts.append("Laya decide: safe")
+        inv: NLInvoke | None = None
+        if include_session_mode:
+            mode = result.get("session_mode")
+            if mode.ok and mode.choice in {"ca", "ca_persist"}:
+                inv = NLInvoke(
+                    command=mode.choice,
+                    args={"text": text.strip() or "(empty message)"},
+                )
+                status_parts.append(f"Laya decide: `/{mode.choice}`")
+                logger.info(
+                    "laya session_mode choice=%s conf=%.3f",
+                    mode.choice,
+                    mode.confidence,
+                )
+            else:
+                logger.info(
+                    "laya session_mode fail-open err=%s choice=%s conf=%.3f",
+                    mode.error,
+                    mode.choice,
+                    mode.confidence,
+                )
+        status = " · ".join(status_parts) if status_parts else None
+        return False, status, inv
+
+    async def _resolve_workspace_with_laya(
+        self,
+        text: str,
+        *,
+        notify: Callable[[str], Awaitable[None]] | None = None,
+    ) -> tuple[Path, str, ProjectEntry | None]:
+        """Prefer Laya catalog_project; fail-open to text resolve."""
+        if self.laya.enabled:
+            cands = candidates_for_text(self.catalog, text)
+            ans = await self.laya.catalog_project(
+                text,
+                cands,
+                secret_literals=self._secret_literals(),
+            )
+            if ans.ok and ans.choice:
+                choice = ans.choice.strip()
+                if choice.casefold() in {LAYA_UNBOUND, "unbound"}:
+                    logger.info("laya catalog_project unbound conf=%.3f", ans.confidence)
+                    if notify is not None:
+                        await notify("Laya decide proyecto: `none` (unbound)")
+                    return self._workspace_for_project(None)
+                project = self.catalog.get(choice)
+                if project is not None:
+                    logger.info(
+                        "laya catalog_project id=%s host=%s conf=%.3f",
+                        project.id,
+                        project.host,
+                        ans.confidence,
+                    )
+                    if notify is not None:
+                        await notify(
+                            f"Laya decide proyecto: `{project.id}` (`{project.host}`)"
+                        )
+                    return self._workspace_for_project(project)
+                logger.info(
+                    "laya catalog_project unknown id=%r → text resolve", choice
+                )
+            else:
+                logger.info(
+                    "laya catalog_project fail-open err=%s choice=%s conf=%.3f",
+                    ans.error,
+                    ans.choice,
+                    ans.confidence,
+                )
+        return self._resolve_workspace(text)
 
     def _register_commands(self) -> None:
         bot = self
@@ -809,8 +939,15 @@ class MaestroBot(discord.Client):
             return
 
         if workspace is None or project_id is None:
+            # Fresh bind only (thread resume already passes project_id).
             try:
-                workspace, project_id, project = self._resolve_workspace(task)
+
+                async def _notify_project(line: str) -> None:
+                    await set_status(f"{_LAYA_STATUS_CONSULT}\n{line}")
+
+                workspace, project_id, project = await self._resolve_workspace_with_laya(
+                    task, notify=_notify_project
+                )
             except FileNotFoundError as e:
                 await set_status(str(e))
                 return
@@ -885,27 +1022,27 @@ class MaestroBot(discord.Client):
         result = None
         # Sticky across soft-wall checkpoint prompts (those omit ASK MODE text).
         ask_mode = wants_ask_mode(task)
+        soft_s = float(self.settings.cursor_agent_soft_timeout)
+        hard_s = float(self.settings.cursor_agent_timeout)
+        max_nudges = int(self.settings.cursor_agent_soft_max_nudges)
+        # Soft checkpoint only for persist resumes (queue must stay intact).
+        use_soft = bool(resume_chat_id) and soft_s > 0 and max_nudges > 0
+        session_ctx = self._ca_session_context(
+            user=user,
+            source=source,
+            project=project,
+            persist=persist or bool(resume_chat_id),
+            outbound_dir=outbound_dir,
+        )
         try:
             beat.update_detail(
                 f"Running {runner} ({project_id}) · `{choice_id}`"
                 if project_id != "none"
                 else f"Running {runner} · `{choice_id}`"
             )
-            soft_s = float(self.settings.cursor_agent_soft_timeout)
-            hard_s = float(self.settings.cursor_agent_timeout)
-            max_nudges = int(self.settings.cursor_agent_soft_max_nudges)
-            # Soft checkpoint only for persist resumes (queue must stay intact).
-            use_soft = bool(resume_chat_id) and soft_s > 0 and max_nudges > 0
             nudges = 0
             current_task = task
             current_inject = inject_prompt_template
-            session_ctx = self._ca_session_context(
-                user=user,
-                source=source,
-                project=project,
-                persist=persist or bool(resume_chat_id),
-                outbound_dir=outbound_dir,
-            )
             try:
                 while True:
                     # Persist soft wall: each attempt uses soft_s until nudge budget
@@ -995,6 +1132,73 @@ class MaestroBot(discord.Client):
                 result,
                 guild_id=self._guild_id_from_channel(channel),
             )
+
+        # Pre-send reply_quality gate (fail-open = send). Cap rewrite decisions.
+        max_rw = int(self.settings.laya_reply_max_rewrites)
+        rewrite_n = 0
+        while self.laya.enabled and max_rw > 0 and result is not None:
+            draft_plain = result.discord_text(
+                secret_literals=self._secret_literals()
+            )
+            rq = await self.laya.reply_quality(
+                user_text=task,
+                draft=draft_plain,
+                secret_literals=self._secret_literals(),
+            )
+            if not rq.ok or (rq.choice or "").casefold() != "rewrite":
+                if rq.ok:
+                    logger.info(
+                        "laya reply_quality send conf=%.3f", rq.confidence
+                    )
+                else:
+                    logger.info(
+                        "laya reply_quality fail-open err=%s conf=%.3f",
+                        rq.error,
+                        rq.confidence,
+                    )
+                break
+            if rewrite_n >= max_rw:
+                await send_extra(
+                    f"Laya rewrite cap ({max_rw}/{max_rw}) · force-send"
+                )
+                logger.info("laya reply_quality force-send after %s rewrites", max_rw)
+                break
+            rewrite_n += 1
+            await send_extra(
+                f"Laya ha decidido re-redactar el mensaje ({rewrite_n}/{max_rw})"
+            )
+            logger.info(
+                "laya reply_quality rewrite %s/%s conf=%.3f",
+                rewrite_n,
+                max_rw,
+                rq.confidence,
+            )
+            rewrite_prompt = _REPLY_REWRITE_PROMPT.format(
+                user=task, draft=draft_plain
+            )
+            try:
+                result = await call_cursor_agent_session(
+                    bin_path=self.settings.cursor_agent_bin,
+                    workspace=workspace,
+                    prompt_path=None,
+                    state_dir=self.settings.state_dir,
+                    user_request=rewrite_prompt,
+                    model=cli_model,
+                    session_context=session_ctx,
+                    timeout_seconds=hard_s,
+                    resume_chat_id=result.session_id or resume_chat_id,
+                    inject_prompt_template=False,
+                    proc_slot=proc_slot,
+                    soft_wall=False,
+                    backend=resolved.backend,
+                    agent_local_bin=self.settings.agent_local_bin,
+                    ollama_base_url=self.settings.ollama_base_url,
+                    ollama_api_key=self.settings.ollama_api_key,
+                    cli_mode="ask" if ask_mode else "agent",
+                )
+            except Exception:
+                logger.exception("laya rewrite agent call failed → force-send prior draft")
+                break
 
         # Do not scrape agent replies for close-note issue ids (caused hub/exam fan-out).
         # Operator messages are tracked separately when they arrive.
@@ -1141,6 +1345,16 @@ class MaestroBot(discord.Client):
                 return
             raise
 
+        await self._edit_interaction(interaction, _LAYA_STATUS_CONSULT)
+        blocked, harm_status, _ = await self._laya_check_harm(
+            text, include_session_mode=False
+        )
+        if blocked:
+            await self._edit_interaction(
+                interaction, harm_status or _LAYA_HARM_BLOCK
+            )
+            return
+
         run_id = interaction.id
         slot = AgentProcSlot()
         self._oneshot_slots[run_id] = slot
@@ -1268,6 +1482,16 @@ class MaestroBot(discord.Client):
             if is_unknown_interaction_error(e):
                 return
             raise
+
+        await self._edit_interaction(interaction, _LAYA_STATUS_CONSULT)
+        blocked, harm_status, _ = await self._laya_check_harm(
+            text.strip(), include_session_mode=False
+        )
+        if blocked:
+            await self._edit_interaction(
+                interaction, harm_status or _LAYA_HARM_BLOCK
+            )
+            return
 
         await self._edit_interaction(interaction, "Creating Cursor chat + Discord thread…")
         try:
@@ -1525,7 +1749,10 @@ class MaestroBot(discord.Client):
             guild_id = getattr(g, "id", None) if g is not None else None
 
         try:
-            workspace, project_id, project = self._resolve_workspace(text)
+            await _notify(_LAYA_STATUS_CONSULT)
+            workspace, project_id, project = await self._resolve_workspace_with_laya(
+                text, notify=_notify
+            )
         except FileNotFoundError as e:
             await _notify(str(e))
             raise
@@ -1790,6 +2017,28 @@ class MaestroBot(discord.Client):
         if not hasattr(self, "_rich_done"):
             self._rich_done = set()
         inject = thread_id not in self._rich_done
+
+        # In-thread: harm only (skip session_mode + catalog; project already bound).
+        if self.laya.enabled:
+            try:
+                await status_msg.edit(content=_LAYA_STATUS_CONSULT, view=stop_view)
+            except discord.HTTPException:
+                pass
+            blocked, harm_status, _ = await self._laya_check_harm(
+                text, include_session_mode=False
+            )
+            if blocked:
+                try:
+                    await status_msg.edit(
+                        content=harm_status or _LAYA_HARM_BLOCK, view=None
+                    )
+                except discord.HTTPException:
+                    pass
+                keep_stop = False
+                stop_view.stop()
+                if self._thread_slots.get(thread_id) is slot:
+                    self._thread_slots.pop(thread_id, None)
+                return
 
         out_dir = thread_outbound_dir(self.settings.state_dir, thread_id)
         try:
@@ -2363,6 +2612,48 @@ class MaestroBot(discord.Client):
         except discord.HTTPException as e:
             logger.warning("nl status reply failed: %s", e)
 
+        # ping/help/… skip Laya. ca/ca_persist fast-prefix → harm only.
+        # Else NL: Laya harm + session_mode first; fail-open → Cursor router.
+        fast = try_fast_route(user_text)
+        laya_inv: NLInvoke | None = None
+        needs_laya = self.laya.enabled and (
+            fast is None or fast.command in {"ca", "ca_persist"}
+        )
+        if needs_laya:
+            await _nl_edit_or_reply(message, status_msg, _LAYA_STATUS_CONSULT)
+            include_mode = fast is None
+            blocked, laya_status, laya_inv = await self._laya_check_harm(
+                user_text, include_session_mode=include_mode
+            )
+            if blocked:
+                await _nl_edit_or_reply(
+                    message, status_msg, laya_status or _LAYA_HARM_BLOCK
+                )
+                return
+            if laya_status:
+                await _nl_edit_or_reply(message, status_msg, laya_status)
+
+        if laya_inv is not None:
+            inv = laya_inv
+            await _nl_edit_or_reply(
+                message,
+                status_msg,
+                f"Running **`/{inv.command}`** · `{self.settings.local_host}`…",
+            )
+            await self._run_nl_invoke(message, inv, status_message=status_msg)
+            return
+
+        if fast is not None:
+            inv = fast
+            label = (
+                f"Running **`/{inv.command}`** · `{self.settings.local_host}`…"
+                if inv.command in {"ca", "ca_persist"}
+                else f"Running **`/{inv.command}`**…"
+            )
+            await _nl_edit_or_reply(message, status_msg, label)
+            await self._run_nl_invoke(message, inv, status_message=status_msg)
+            return
+
         async def set_route_status(content: str) -> None:
             await _nl_edit_or_reply(message, status_msg, content)
 
@@ -2398,7 +2689,7 @@ class MaestroBot(discord.Client):
             await _nl_edit_or_reply(
                 message,
                 status_msg,
-                "Router timed out · falling back to **`/ca`**…",
+                "Router timed out · falling back to **`/ca_persist`**…",
             )
         except Exception:
             logger.exception("nl router failed")
@@ -2407,7 +2698,7 @@ class MaestroBot(discord.Client):
             await _nl_edit_or_reply(
                 message,
                 status_msg,
-                "Router error · falling back to **`/ca`**…",
+                "Router error · falling back to **`/ca_persist`**…",
             )
         else:
             await route_beat.stop()
@@ -2418,7 +2709,7 @@ class MaestroBot(discord.Client):
             await _nl_edit_or_reply(
                 message,
                 status_msg,
-                "Could not parse router output · falling back to **`/ca`**…",
+                "Could not parse router output · falling back to **`/ca_persist`**…",
             )
         else:
             inv = outcome

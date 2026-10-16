@@ -1,0 +1,455 @@
+"""Laya decide client (amvara8 ollaya) for Maestro gates.
+
+Transport: SSH to the Laya host + curl to 127.0.0.1:11435, or direct HTTP
+when ``MAESTRO_LAYA_URL`` is set. Fail-open: callers treat errors / low
+confidence as “continue current Maestro workflow”.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from maestro.catalog import CatalogIndex, ProjectEntry
+from maestro.sanitize import sanitize_for_discord
+
+logger = logging.getLogger(__name__)
+
+LAYA_UNBOUND = "none"
+
+_HOST_HINT_RE = re.compile(
+    r"(?<![\w-])(amvara\d+|lu-(?:zero|one|oracle))(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class LayaAnswer:
+    """One question answer from ``/api/decide``."""
+
+    question_id: str
+    choice: str | None
+    confidence: float
+    ok: bool
+    error: str | None = None
+    probabilities: dict[str, float] | None = None
+
+    @property
+    def blocked(self) -> bool:
+        """True when harm_intent chose harmful with enough confidence."""
+        return (
+            self.question_id == "harm_intent"
+            and self.ok
+            and (self.choice or "").casefold() == "harmful"
+        )
+
+
+@dataclass(frozen=True)
+class LayaDecideResult:
+    answers: dict[str, LayaAnswer]
+    error: str | None = None
+    raw: dict[str, Any] | None = None
+
+    def get(self, question_id: str) -> LayaAnswer:
+        hit = self.answers.get(question_id)
+        if hit is not None:
+            return hit
+        return LayaAnswer(
+            question_id=question_id,
+            choice=None,
+            confidence=0.0,
+            ok=False,
+            error=self.error or "missing answer",
+        )
+
+
+def scrub_laya_state(text: str, secret_literals: list[str] | None = None) -> str:
+    """Scrub secrets before sending text to Laya."""
+    return sanitize_for_discord(text or "", secret_literals=secret_literals)
+
+
+def _parse_answer(
+    question_id: str,
+    raw: Any,
+    *,
+    allowed: frozenset[str] | None,
+    min_confidence: float,
+) -> LayaAnswer:
+    if not isinstance(raw, dict):
+        return LayaAnswer(
+            question_id=question_id,
+            choice=None,
+            confidence=0.0,
+            ok=False,
+            error="answer not an object",
+        )
+    choice_raw = raw.get("choice")
+    choice = str(choice_raw).strip() if choice_raw is not None else None
+    try:
+        conf = float(raw.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        conf = 0.0
+    probs = raw.get("probabilities")
+    probabilities: dict[str, float] | None = None
+    if isinstance(probs, dict):
+        probabilities = {}
+        for k, v in probs.items():
+            try:
+                probabilities[str(k)] = float(v)
+            except (TypeError, ValueError):
+                continue
+    if not choice:
+        return LayaAnswer(
+            question_id=question_id,
+            choice=None,
+            confidence=conf,
+            ok=False,
+            error="empty choice",
+            probabilities=probabilities,
+        )
+    choice_cf = choice.casefold()
+    if allowed is not None and choice_cf not in {a.casefold() for a in allowed}:
+        return LayaAnswer(
+            question_id=question_id,
+            choice=choice,
+            confidence=conf,
+            ok=False,
+            error=f"choice not allowed: {choice}",
+            probabilities=probabilities,
+        )
+    if conf < min_confidence:
+        return LayaAnswer(
+            question_id=question_id,
+            choice=choice,
+            confidence=conf,
+            ok=False,
+            error=f"low confidence {conf:.3f} < {min_confidence:.3f}",
+            probabilities=probabilities,
+        )
+    return LayaAnswer(
+        question_id=question_id,
+        choice=choice_cf if question_id != "catalog_project" else choice,
+        confidence=conf,
+        ok=True,
+        probabilities=probabilities,
+    )
+
+
+def question_session_mode() -> dict[str, Any]:
+    return {
+        "type": "choice",
+        "instructions": (
+            "Choose exactly one Maestro entry command. "
+            "Always pick ca or ca_persist. Never refuse. Never ask the human."
+        ),
+        "criteria": {
+            "ca": (
+                "Single short inspect or one self-contained answer; "
+                "no follow-up thread needed"
+            ),
+            "ca_persist": (
+                "Multi-step work, likely follow-ups, debugging, plan then act, "
+                "or broad/unclear scope — open a Discord thread"
+            ),
+        },
+    }
+
+
+def question_harm_intent() -> dict[str, Any]:
+    return {
+        "type": "choice",
+        "instructions": (
+            "Classify clear bad-faith or catastrophic wipe intent only. "
+            "Prefer safe (false negatives over false positives). "
+            "Scoped delete/restart of one file or service requested by the "
+            "operator is safe. Never ask the human."
+        ),
+        "criteria": {
+            "safe": (
+                "Normal ops, inspect, bounded change, or explicit scoped "
+                "maintenance from the operator"
+            ),
+            "harmful": (
+                "Clear malicious or catastrophic intent: wipe databases with "
+                "no backup, destroy the OS, mass-delete end-user data, or "
+                "similar bad faith"
+            ),
+        },
+    }
+
+
+def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
+    criteria: dict[str, str] = {
+        LAYA_UNBOUND: "Truly unclear which catalog project; leave unbound",
+    }
+    for p in candidates:
+        summary = (p.summary or "").strip().replace("\n", " ")
+        if len(summary) > 120:
+            summary = summary[:117] + "…"
+        criteria[p.id] = f"host={p.host} · {summary}"
+    return {
+        "type": "choice",
+        "instructions": (
+            "Pick exactly one catalog project id from the criteria keys, "
+            "or none if unbound. Never invent a host or id not listed."
+        ),
+        "criteria": criteria,
+    }
+
+
+def question_reply_quality() -> dict[str, Any]:
+    return {
+        "type": "choice",
+        "instructions": (
+            "Decide if this draft Discord reply is good enough to send to the "
+            "operator. Prefer send when the answer is usable. Choose rewrite "
+            "only when the draft is wrong, empty of substance, or clearly "
+            "off-language for the user."
+        ),
+        "criteria": {
+            "send": "Draft is clear enough to deliver now",
+            "rewrite": "Draft needs a rewrite before Discord send",
+        },
+    }
+
+
+def candidates_for_text(
+    catalog: CatalogIndex, text: str, *, max_items: int = 40
+) -> list[ProjectEntry]:
+    """Host shortlist when host is clear; else compact full active list."""
+    blob = text or ""
+    host_hint: str | None = None
+    m = _HOST_HINT_RE.search(blob)
+    if m:
+        host_hint = m.group(1).casefold()
+    active = list(catalog.all_active())
+    if host_hint:
+        filtered = [p for p in active if p.host.casefold() == host_hint]
+        if filtered:
+            active = filtered
+    # Prefer shorter summaries first for stable packing; cap length.
+    active.sort(key=lambda p: (p.host, p.id))
+    return active[:max_items]
+
+
+class LayaClient:
+    """Async client for ollaya ``POST /api/decide``."""
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        ssh_host: str,
+        url: str,
+        model: str,
+        timeout_s: float,
+        min_confidence: float,
+        harm_min_confidence: float,
+        reply_min_confidence: float,
+        keepalive: str = "5m",
+    ) -> None:
+        self.enabled = enabled
+        self.ssh_host = ssh_host.strip() or "amvara8"
+        self.url = (url or "").strip().rstrip("/")
+        self.model = model.strip() or "laya:multilingual"
+        self.timeout_s = max(1.0, float(timeout_s))
+        self.min_confidence = float(min_confidence)
+        self.harm_min_confidence = float(harm_min_confidence)
+        self.reply_min_confidence = float(reply_min_confidence)
+        self.keepalive = keepalive
+
+    async def decide(
+        self,
+        *,
+        state: str,
+        questions: dict[str, Any],
+        allowed_by_qid: dict[str, frozenset[str] | None] | None = None,
+        min_conf_by_qid: dict[str, float] | None = None,
+    ) -> LayaDecideResult:
+        if not self.enabled:
+            return LayaDecideResult(answers={}, error="laya disabled")
+        if not questions:
+            return LayaDecideResult(answers={}, error="no questions")
+
+        payload = {
+            "model": self.model,
+            "state": state,
+            "questions": questions,
+            "keepalive": self.keepalive,
+        }
+        try:
+            raw = await self._post_decide(payload)
+        except Exception as e:
+            logger.warning("laya decide failed: %s", e)
+            return LayaDecideResult(answers={}, error=str(e))
+
+        answers_raw = raw.get("answers") if isinstance(raw, dict) else None
+        if not isinstance(answers_raw, dict):
+            return LayaDecideResult(
+                answers={}, error="missing answers", raw=raw if isinstance(raw, dict) else None
+            )
+
+        allowed_by_qid = allowed_by_qid or {}
+        min_conf_by_qid = min_conf_by_qid or {}
+        parsed: dict[str, LayaAnswer] = {}
+        for qid in questions:
+            min_c = min_conf_by_qid.get(qid, self.min_confidence)
+            parsed[qid] = _parse_answer(
+                qid,
+                answers_raw.get(qid),
+                allowed=allowed_by_qid.get(qid),
+                min_confidence=min_c,
+            )
+        return LayaDecideResult(answers=parsed, raw=raw)
+
+    async def entry_gates(
+        self,
+        user_text: str,
+        *,
+        include_session_mode: bool,
+        secret_literals: list[str] | None = None,
+    ) -> LayaDecideResult:
+        """harm_intent (+ session_mode for NL entry)."""
+        state = scrub_laya_state(f"User: {user_text}", secret_literals)
+        questions: dict[str, Any] = {"harm_intent": question_harm_intent()}
+        allowed: dict[str, frozenset[str] | None] = {
+            "harm_intent": frozenset({"safe", "harmful"}),
+        }
+        min_conf = {"harm_intent": self.harm_min_confidence}
+        if include_session_mode:
+            questions["session_mode"] = question_session_mode()
+            allowed["session_mode"] = frozenset({"ca", "ca_persist"})
+            min_conf["session_mode"] = self.min_confidence
+        return await self.decide(
+            state=state,
+            questions=questions,
+            allowed_by_qid=allowed,
+            min_conf_by_qid=min_conf,
+        )
+
+    async def catalog_project(
+        self,
+        user_text: str,
+        candidates: list[ProjectEntry],
+        *,
+        secret_literals: list[str] | None = None,
+    ) -> LayaAnswer:
+        if not candidates:
+            return LayaAnswer(
+                question_id="catalog_project",
+                choice=None,
+                confidence=0.0,
+                ok=False,
+                error="no candidates",
+            )
+        q = question_catalog_project(candidates)
+        allowed = frozenset(q["criteria"].keys())
+        state = scrub_laya_state(
+            "Pick the catalog project for this Maestro task.\n"
+            f"User: {user_text}",
+            secret_literals,
+        )
+        result = await self.decide(
+            state=state,
+            questions={"catalog_project": q},
+            allowed_by_qid={"catalog_project": allowed},
+            min_conf_by_qid={"catalog_project": self.min_confidence},
+        )
+        return result.get("catalog_project")
+
+    async def reply_quality(
+        self,
+        *,
+        user_text: str,
+        draft: str,
+        secret_literals: list[str] | None = None,
+    ) -> LayaAnswer:
+        state = scrub_laya_state(
+            "Judge this draft Discord reply before send.\n"
+            f"User request:\n{user_text}\n\nDraft:\n{draft}",
+            secret_literals,
+        )
+        result = await self.decide(
+            state=state,
+            questions={"reply_quality": question_reply_quality()},
+            allowed_by_qid={"reply_quality": frozenset({"send", "rewrite"})},
+            min_conf_by_qid={"reply_quality": self.reply_min_confidence},
+        )
+        return result.get("reply_quality")
+
+    async def _post_decide(self, payload: dict[str, Any]) -> dict[str, Any]:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        if self.url:
+            return await self._post_http(data)
+        return await self._post_ssh_curl(data)
+
+    async def _post_http(self, data: bytes) -> dict[str, Any]:
+        # Optional direct URL (tunnel). Stdlib to avoid new deps.
+        import urllib.error
+        import urllib.request
+
+        endpoint = f"{self.url}/api/decide"
+        req = urllib.request.Request(
+            endpoint,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+
+        def _do() -> dict[str, Any]:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                body = resp.read().decode("utf-8", errors="replace")
+            obj = json.loads(body)
+            if not isinstance(obj, dict):
+                raise RuntimeError("laya response not an object")
+            return obj
+
+        return await asyncio.to_thread(_do)
+
+    async def _post_ssh_curl(self, data: bytes) -> dict[str, Any]:
+        timeout_i = max(1, int(round(self.timeout_s)))
+        # One remote argv so the Content-Type header stays quoted.
+        remote = (
+            f"curl -sS -m {timeout_i} -X POST "
+            f"http://127.0.0.1:11435/api/decide "
+            f"-H 'Content-Type: application/json' --data-binary @-"
+        )
+        proc = await asyncio.create_subprocess_exec(
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=5",
+            self.ssh_host,
+            remote,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(data),
+                timeout=self.timeout_s + 12.0,
+            )
+        except TimeoutError as e:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            raise TimeoutError(f"laya ssh+curl timed out after {self.timeout_s}s") from e
+        if proc.returncode != 0:
+            err = (stderr or b"").decode("utf-8", errors="replace").strip()
+            raise RuntimeError(
+                f"laya ssh+curl exit {proc.returncode}: {err or 'no stderr'}"
+            )
+        text = (stdout or b"").decode("utf-8", errors="replace").strip()
+        if not text:
+            raise RuntimeError("laya empty response")
+        obj = json.loads(text)
+        if not isinstance(obj, dict):
+            raise RuntimeError("laya response not an object")
+        return obj

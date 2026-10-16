@@ -1,0 +1,306 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Maestro runtime — Laya gates + ChatGPT debate",
+    "output": "maestro-runtime-laya-chatgpt.architecture.html",
+    "quality_profile": "showcase",
+    "viewBox": [1240, 760],
+    "views": [
+      {
+        "id": "spine",
+        "label": "Operator spine",
+        "focus": ["luipy", "discord", "maestro", "cursor", "fleet"],
+        "note": "One straight path: Luipy → Discord → Maestro → Cursor → Fleet."
+      },
+      {
+        "id": "laya-gates",
+        "label": "Laya gate nodes",
+        "focus": ["maestro", "laya-harm", "laya-mode", "laya-project", "laya-reply", "catalog"],
+        "note": "One Laya node per decide use. Harm → Mode → Project → Catalog → back to Cursor. Reply before Discord send."
+      },
+      {
+        "id": "debate",
+        "label": "ChatGPT debate",
+        "focus": ["maestro", "chatgpt", "cursor"],
+        "note": "Single ChatGPT: Maestro debate n/3, ChatGPT verdict, then debate fix into Cursor."
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "luipy",
+      "type": "external",
+      "label": "Luipy",
+      "sublabel": "Operator",
+      "pos": [40, 340],
+      "size": [110, 56]
+    },
+    {
+      "id": "discord",
+      "type": "external",
+      "label": "Discord",
+      "sublabel": "NL · threads",
+      "pos": [200, 340],
+      "size": [120, 56],
+      "brand": "discord"
+    },
+    {
+      "id": "maestro",
+      "type": "backend",
+      "label": "Maestro",
+      "sublabel": "lu-zero bot",
+      "pos": [380, 332],
+      "size": [140, 72],
+      "tag": "orch"
+    },
+    {
+      "id": "laya-harm",
+      "type": "security",
+      "label": "Laya Harm",
+      "sublabel": "safe | harmful",
+      "pos": [360, 110],
+      "size": [140, 60]
+    },
+    {
+      "id": "laya-mode",
+      "type": "security",
+      "label": "Laya Mode",
+      "sublabel": "ca | ca_persist",
+      "pos": [560, 110],
+      "size": [140, 60]
+    },
+    {
+      "id": "laya-project",
+      "type": "security",
+      "label": "Laya Project",
+      "sublabel": "pick CONTEXT",
+      "pos": [760, 110],
+      "size": [140, 60]
+    },
+    {
+      "id": "catalog",
+      "type": "database",
+      "label": "Catalog",
+      "sublabel": "hosts · packs",
+      "pos": [970, 110],
+      "size": [130, 60]
+    },
+    {
+      "id": "chatgpt",
+      "type": "external",
+      "label": "ChatGPT",
+      "sublabel": "gpt-5.6-sol debate",
+      "pos": [380, 580],
+      "size": [140, 64],
+      "brand": "openai"
+    },
+    {
+      "id": "laya-reply",
+      "type": "security",
+      "label": "Laya Reply",
+      "sublabel": "send | rewrite",
+      "pos": [200, 470],
+      "size": [140, 60]
+    },
+    {
+      "id": "cursor",
+      "type": "backend",
+      "label": "cursor-agent",
+      "sublabel": "/ca · persist",
+      "pos": [660, 332],
+      "size": [140, 72]
+    },
+    {
+      "id": "fleet",
+      "type": "cloud",
+      "label": "Fleet",
+      "sublabel": "SSH hub",
+      "pos": [920, 332],
+      "size": [130, 72]
+    },
+    {
+      "id": "redmine",
+      "type": "external",
+      "label": "Redmine",
+      "sublabel": "amvara3",
+      "pos": [1090, 230],
+      "size": [120, 54]
+    },
+    {
+      "id": "opencloud",
+      "type": "cloud",
+      "label": "OpenCloud",
+      "sublabel": "amvara10",
+      "pos": [1090, 340],
+      "size": [120, 54]
+    },
+    {
+      "id": "projects",
+      "type": "backend",
+      "label": "Projects",
+      "sublabel": "trees",
+      "pos": [1090, 450],
+      "size": [120, 54]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Laya intake gates (amvara8 ollaya)",
+      "wraps": ["laya-harm", "laya-mode", "laya-project"]
+    },
+    {
+      "kind": "region",
+      "label": "lu-zero · Maestro home",
+      "wraps": ["maestro", "cursor", "chatgpt", "laya-reply"]
+    },
+    {
+      "kind": "region",
+      "label": "Fleet reach",
+      "wraps": ["fleet", "redmine", "opencloud", "projects"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "luipy-discord",
+      "from": "luipy",
+      "to": "discord",
+      "label": "ask",
+      "variant": "emphasis"
+    },
+    {
+      "id": "discord-maestro",
+      "from": "discord",
+      "to": "maestro",
+      "label": "bot"
+    },
+    {
+      "id": "maestro-harm",
+      "from": "maestro",
+      "to": "laya-harm",
+      "label": "1 decide",
+      "variant": "emphasis"
+    },
+    {
+      "id": "harm-mode",
+      "from": "laya-harm",
+      "to": "laya-mode",
+      "label": "2 mode"
+    },
+    {
+      "id": "mode-project",
+      "from": "laya-mode",
+      "to": "laya-project",
+      "label": "3 project"
+    },
+    {
+      "id": "project-catalog",
+      "from": "laya-project",
+      "to": "catalog",
+      "label": "inject",
+      "variant": "emphasis"
+    },
+    {
+      "id": "catalog-cursor",
+      "from": "catalog",
+      "to": "cursor",
+      "label": "CONTEXT.md"
+    },
+    {
+      "id": "maestro-cursor",
+      "from": "maestro",
+      "to": "cursor",
+      "label": "spawn",
+      "variant": "emphasis"
+    },
+    {
+      "id": "cursor-fleet",
+      "from": "cursor",
+      "to": "fleet",
+      "label": "SSH"
+    },
+    {
+      "id": "fleet-redmine",
+      "from": "fleet",
+      "to": "redmine",
+      "label": "notes"
+    },
+    {
+      "id": "fleet-opencloud",
+      "from": "fleet",
+      "to": "opencloud",
+      "label": "Space"
+    },
+    {
+      "id": "fleet-projects",
+      "from": "fleet",
+      "to": "projects",
+      "label": "trees"
+    },
+    {
+      "id": "maestro-chatgpt",
+      "from": "maestro",
+      "to": "chatgpt",
+      "label": "debate n/3",
+      "variant": "emphasis"
+    },
+    {
+      "id": "chatgpt-maestro",
+      "from": "chatgpt",
+      "to": "maestro",
+      "label": "verdict",
+      "variant": "dashed"
+    },
+    {
+      "id": "maestro-fix",
+      "from": "maestro",
+      "to": "cursor",
+      "label": "debate fix",
+      "variant": "dashed"
+    },
+    {
+      "id": "maestro-reply",
+      "from": "maestro",
+      "to": "laya-reply",
+      "label": "4 before send"
+    },
+    {
+      "id": "reply-discord",
+      "from": "laya-reply",
+      "to": "discord",
+      "label": "send",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Laya = one node per gate",
+      "items": [
+        "Harm → Mode (ca|persist) → Project → Catalog",
+        "Catalog returns CONTEXT.md to cursor-agent",
+        "Reply gate rewrites before Discord send",
+        "Same engine: amvara8 ollaya /api/decide"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Spine",
+      "items": [
+        "Luipy → Discord → Maestro → Cursor → Fleet",
+        "Fleet only: Redmine · OpenCloud · Projects",
+        "No cross-fleet spaghetti"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "ChatGPT",
+      "items": [
+        "One node under Maestro home",
+        "debate n/3 → verdict → fix into Cursor",
+        "Thread-only · OK or 3 rounds"
+      ]
+    }
+  ]
+}

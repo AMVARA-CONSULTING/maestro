@@ -143,16 +143,17 @@ def question_session_mode() -> dict[str, Any]:
     return {
         "type": "choice",
         "instructions": (
-            "Choose exactly one Maestro entry command. "
-            "Always pick ca or ca_persist. Never refuse. Never ask the human."
+            "Choose exactly one Maestro entry command with high certainty. "
+            "Always pick ca or ca_persist. Never refuse. Never ask the human. "
+            "Prefer ca_persist when the work may need more than one turn."
         ),
         "criteria": {
             "ca": (
-                "Single short inspect or one self-contained answer; "
-                "no follow-up thread needed"
+                "One short inspect or one self-contained factual answer; "
+                "no plan, no upgrade, no follow-up thread"
             ),
             "ca_persist": (
-                "Multi-step work, likely follow-ups, debugging, plan then act, "
+                "Multi-step work, upgrade/plan/debug, likely follow-ups, "
                 "or broad/unclear scope — open a Discord thread"
             ),
         },
@@ -205,14 +206,21 @@ def question_reply_quality() -> dict[str, Any]:
     return {
         "type": "choice",
         "instructions": (
-            "Decide if this draft Discord reply is good enough to send to the "
-            "operator. Prefer send when the answer is usable. Choose rewrite "
-            "only when the draft is wrong, empty of substance, or clearly "
-            "off-language for the user."
+            "Compare the draft Discord reply to the user request. "
+            "Language must match: if the user wrote Spanish and the draft is "
+            "English (or the reverse), pick rewrite. "
+            "Pick send only when the draft is a real answer in the same "
+            "language (short is fine). Pick rewrite for gibberish, filler, "
+            "or off-topic text."
         ),
         "criteria": {
-            "send": "Draft is clear enough to deliver now",
-            "rewrite": "Draft needs a rewrite before Discord send",
+            "send": (
+                "Real answer, same language as the user (Spanish with Spanish, "
+                "English with English); short answers OK"
+            ),
+            "rewrite": (
+                "Wrong language vs user, gibberish, filler, or off-topic"
+            ),
         },
     }
 
@@ -368,19 +376,70 @@ class LayaClient:
         draft: str,
         secret_literals: list[str] | None = None,
     ) -> LayaAnswer:
+        user_lang = _guess_lang(user_text)
+        draft_lang = _guess_lang(draft)
+        # Hard language mismatch: do not rely on Laya alone (model often misses it).
+        if (
+            user_lang in {"Spanish", "English"}
+            and draft_lang in {"Spanish", "English"}
+            and user_lang != draft_lang
+        ):
+            return LayaAnswer(
+                question_id="reply_quality",
+                choice="rewrite",
+                confidence=1.0,
+                ok=True,
+                error=None,
+            )
         state = scrub_laya_state(
             "Judge this draft Discord reply before send.\n"
+            f"User language hint: {user_lang}\n"
+            f"Draft language hint: {draft_lang}\n"
             f"User request:\n{user_text}\n\nDraft:\n{draft}",
             secret_literals,
         )
+        # Parse with a very low floor; apply asymmetric bars below.
         result = await self.decide(
             state=state,
             questions={"reply_quality": question_reply_quality()},
             allowed_by_qid={"reply_quality": frozenset({"send", "rewrite"})},
-            min_conf_by_qid={"reply_quality": self.reply_min_confidence},
+            min_conf_by_qid={"reply_quality": 0.01},
         )
-        return result.get("reply_quality")
-
+        ans = result.get("reply_quality")
+        if ans.choice is None:
+            return ans
+        choice = (ans.choice or "").casefold()
+        # Prefer rewrite whenever Laya leans that way (even low conf).
+        if choice == "rewrite" and ans.confidence >= 0.01:
+            return LayaAnswer(
+                question_id=ans.question_id,
+                choice="rewrite",
+                confidence=ans.confidence,
+                ok=True,
+                probabilities=ans.probabilities,
+            )
+        if choice == "send" and ans.confidence >= self.reply_min_confidence:
+            return LayaAnswer(
+                question_id=ans.question_id,
+                choice="send",
+                confidence=ans.confidence,
+                ok=True,
+                probabilities=ans.probabilities,
+            )
+        return LayaAnswer(
+            question_id=ans.question_id,
+            choice=ans.choice,
+            confidence=ans.confidence,
+            ok=False,
+            error=ans.error
+            or (
+                f"send needs conf>={self.reply_min_confidence:.3f} "
+                f"(got {ans.confidence:.3f})"
+                if choice == "send"
+                else "reply_quality not actionable"
+            ),
+            probabilities=ans.probabilities,
+        )
     async def _post_decide(self, payload: dict[str, Any]) -> dict[str, Any]:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         if self.url:
@@ -389,7 +448,6 @@ class LayaClient:
 
     async def _post_http(self, data: bytes) -> dict[str, Any]:
         # Optional direct URL (tunnel). Stdlib to avoid new deps.
-        import urllib.error
         import urllib.request
 
         endpoint = f"{self.url}/api/decide"
@@ -453,3 +511,36 @@ class LayaClient:
         if not isinstance(obj, dict):
             raise RuntimeError("laya response not an object")
         return obj
+
+
+def _guess_lang(text: str) -> str:
+    """Tiny heuristic for reply_quality state (not a full detector)."""
+    t = (text or "").lower()
+    if not t.strip():
+        return "unknown"
+    # Accents / Spanish punctuation are strong signals.
+    if any(ch in t for ch in "áéíóúñ¿¡"):
+        return "Spanish"
+    es_hits = sum(
+        1
+        for w in (
+            " qué ", " que ", "está", "estan", "versión", "version",
+            "por favor", "gracias", "explícame", "explicame", "español",
+            "espanol", "borra", "dime ", "revisa ", "bien",
+        )
+        if w in f" {t} "
+        or w in t
+    )
+    if es_hits >= 2:
+        return "Spanish"
+    en_hits = sum(
+        1
+        for w in (
+            " the ", " is ", " are ", " please ", " thanks ", " looks ",
+            " fine ", " container", " bro",
+        )
+        if w in f" {t}"
+    )
+    if en_hits >= 2:
+        return "English"
+    return "unknown"

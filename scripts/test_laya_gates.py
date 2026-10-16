@@ -33,21 +33,21 @@ def test_parse_answer() -> None:
         "session_mode",
         {"choice": "ca", "confidence": 0.8},
         allowed=frozenset({"ca", "ca_persist"}),
-        min_confidence=0.35,
+        min_confidence=0.30,
     )
     assert ok.ok and ok.choice == "ca"
     low = _parse_answer(
         "session_mode",
         {"choice": "ca", "confidence": 0.1},
         allowed=frozenset({"ca", "ca_persist"}),
-        min_confidence=0.35,
+        min_confidence=0.30,
     )
     assert not low.ok
     bad = _parse_answer(
         "session_mode",
         {"choice": "ask_human", "confidence": 0.99},
         allowed=frozenset({"ca", "ca_persist"}),
-        min_confidence=0.35,
+        min_confidence=0.30,
     )
     assert not bad.ok
     print("OK parse_answer")

@@ -28,6 +28,8 @@ Operator request path: Luipy → Discord → Maestro (catalog) → cursor-agent 
 
 Interactive HTML + JSON source: `docs/archify/maestro-runtime.architecture.*`. What is not in the catalog does not exist for Maestro.
 
+**Laya decide plane (amvara8):** phases 1–2 shipped; phase status + harm temporarily off → `docs/laya-phases.md` (epic [#8299](https://redmine.amvara.de/issues/8299)).
+
 ## Horizontal access (not just one folder)
 
 A free agent only sees the folder where it was started. Maestro already has the fleet map: which host holds which project or tool, and how to call it.

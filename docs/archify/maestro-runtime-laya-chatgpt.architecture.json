@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Maestro runtime — Laya gates + ChatGPT debate",
+    "title": "Maestro runtime — Laya gates + Cursor debate peer",
     "output": "maestro-runtime-laya-chatgpt.architecture.html",
     "quality_profile": "showcase",
     "viewBox": [1240, 760],
@@ -21,9 +21,9 @@
       },
       {
         "id": "debate",
-        "label": "ChatGPT debate",
+        "label": "Cursor debate peer",
         "focus": ["maestro", "chatgpt", "cursor"],
-        "note": "Single ChatGPT: Maestro debate n/3, ChatGPT verdict, then debate fix into Cursor."
+        "note": "Ephemeral second Cursor (gpt-5.6-sol): Maestro debate n/3, peer verdict, then debate fix into primary Cursor. No OpenAI API key."
       }
     ]
   },
@@ -88,12 +88,11 @@
     },
     {
       "id": "chatgpt",
-      "type": "external",
-      "label": "ChatGPT",
-      "sublabel": "gpt-5.6-sol debate",
+      "type": "backend",
+      "label": "Debate peer",
+      "sublabel": "ephemeral Cursor · gpt-5.6-sol",
       "pos": [380, 580],
-      "size": [140, 64],
-      "brand": "openai"
+      "size": [160, 64]
     },
     {
       "id": "laya-reply",
@@ -295,11 +294,11 @@
     },
     {
       "dot": "emerald",
-      "title": "ChatGPT",
+      "title": "Debate peer",
       "items": [
-        "One node under Maestro home",
-        "debate n/3 → verdict → fix into Cursor",
-        "Thread-only · OK or 3 rounds"
+        "Ephemeral second Cursor (gpt-5.6-sol)",
+        "debate n/3 → verdict → fix into primary Cursor",
+        "Thread-only · OK or 3 rounds · no OpenAI API key"
       ]
     }
   ]

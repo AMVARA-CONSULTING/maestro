@@ -24,7 +24,8 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 * Maestro spawns a **second ephemeral** `cursor-agent` session (new chat; not the persist resume id).
 * Default peer model: `gpt-5.6-sol` (`MAESTRO_DEBATE_CURSOR_MODEL`).
 * Strict role: senior plan refiner + **web research** (docs, best practices). No fleet SSH / Discord / secrets.
-* Same loop: scrubbed bundle → `{verdict: needs_work|ok, critique, maestro_prompt}` → primary thread fixes → TTL **3**.
+* Same loop: scrubbed bundle → `{verdict: needs_work|ok, critique, maestro_prompt}` → debate-only reviser chat → TTL **3**.
+* The reviser chat is created for that debate and dropped when the debate ends. It is never the persist `--resume` id, so a later debate in the same thread does not inherit the previous topic.
 * **Triggers (persist thread only):** slash **`/debate`** (optional focus text) and/or explicit NL cue; optional strict Laya `debate` detect; fail-open to primary Cursor.
 * **Final reply:** Maestro posts decisions + **changes to the current idea/plan** (not a raw peer transcript).
 * **Peer injection (locked):** workspace = **tmp dir only**; plan = **latest Maestro/agent message** (+ `/debate` focus; skip the trigger); **unrestricted web**; scrubbed bundle; JSON verdict out. No project tree, no secrets, no full Discord dump.

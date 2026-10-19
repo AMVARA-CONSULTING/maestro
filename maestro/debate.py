@@ -250,6 +250,38 @@ def format_final_debate_reply(
     )
 
 
+def build_debate_apply_prompt(*, plan: str, feedback: str) -> str:
+    """Prompt for the debate-only reviser. The plan text is the whole context."""
+    body = (plan or "").strip() or "_(empty plan)_"
+    note = (feedback or "").strip() or "Revise the plan using the peer critique."
+    return (
+        "You are revising one plan inside a debate-only chat.\n"
+        "This chat ends when this debate ends. It is not the persist thread.\n"
+        "Use only the plan and the peer feedback below. "
+        "Do not import any earlier debate or any other topic.\n"
+        "Update the plan in your reply. "
+        "Do not run fleet changes unless the plan already required them.\n\n"
+        "## Plan\n\n"
+        f"{body}\n\n"
+        "## Peer feedback\n\n"
+        f"{note}\n"
+    )
+
+
+def prepare_debate_apply_workspace(debate_workspace: Path) -> Path:
+    """Workspace for the reviser, separate from the peer role files."""
+    root = debate_workspace / "apply"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "AGENTS.md").write_text(
+        "# Debate apply\n\n"
+        "Revise only the plan in the user message.\n"
+        "This chat belongs to the current debate and ends when that debate ends.\n"
+        "Do not resume the persist thread and do not carry another topic.\n",
+        encoding="utf-8",
+    )
+    return root
+
+
 def prepare_debate_workspace(
     *,
     state_dir: Path,

@@ -54,6 +54,8 @@ from maestro.debate import (
     looks_like_debate_cue,
     parse_debate_job,
     parse_debate_verdict,
+    build_debate_apply_prompt,
+    prepare_debate_apply_workspace,
     prepare_debate_workspace,
     strip_maestro_header,
     write_debate_round_files,
@@ -2081,7 +2083,7 @@ class MaestroBot(discord.Client):
         send_extra: Callable[[str], Awaitable[None]],
         proc_slot: AgentProcSlot,
     ) -> None:
-        """Ephemeral peer TTL loop; primary agent applies needs_work mid-loop."""
+        """Ephemeral peer TTL loop. Plan edits stay in a debate-only chat."""
         _ = send_extra  # peer critiques stay internal; primary fixes are silent
         max_rounds = int(self.settings.debate_max_rounds)
         peer_model = (self.settings.debate_cursor_model or "gpt-5.6-sol").strip()
@@ -2113,13 +2115,14 @@ class MaestroBot(discord.Client):
         prior: list[str] = []
         last_verdict = None
         rounds_used = 0
+        apply_chat_id: str | None = None
         try:
             tmp = prepare_debate_workspace(
                 state_dir=self.settings.state_dir,
                 templates_dir=templates,
                 thread_id=thread_id,
             )
-            primary_ws = Path(rec.workspace)
+            apply_ws = prepare_debate_apply_workspace(tmp)
             primary_model = resolve_cursor_model(
                 rec.cursor_model or CURSOR_MODEL_AUTO
             )
@@ -2180,29 +2183,38 @@ class MaestroBot(discord.Client):
                 prior.append(verdict.critique or verdict.maestro_prompt or "(no critique)")
                 if n >= max_rounds:
                     break
-                # Apply feedback via primary persist agent (silent to Discord).
+                # Revise in a chat created for this debate only. Never the persist resume.
                 await set_status(
                     f"**debate peer {n}/{max_rounds}** · applying feedback…"
                 )
-                fix_prompt = (
+                feedback = (
                     verdict.maestro_prompt
                     or f"Revise the current plan using this critique:\n\n{verdict.critique}"
                 )
-                fix_prompt = (
-                    "You are refining the plan in this persist session after a debate peer review.\n"
-                    "Update the plan in your reply. Do not run fleet changes unless the plan already required them.\n\n"
-                    f"{fix_prompt}"
-                )
+                if apply_chat_id is None and not primary_model.is_ollama:
+                    try:
+                        apply_chat_id = await create_cursor_chat(
+                            bin_path=self.settings.cursor_agent_bin
+                        )
+                    except (OSError, RuntimeError, TimeoutError) as e:
+                        logger.warning(
+                            "debate apply create-chat failed thread=%s: %s",
+                            thread_id,
+                            e,
+                        )
+                        apply_chat_id = None
                 fix = await call_cursor_agent_session(
                     bin_path=self.settings.cursor_agent_bin,
-                    workspace=primary_ws,
+                    workspace=apply_ws,
                     prompt_path=None,
                     state_dir=self.settings.state_dir,
-                    user_request=fix_prompt,
+                    user_request=build_debate_apply_prompt(
+                        plan=plan, feedback=feedback
+                    ),
                     model=primary_model.cli_model,
                     session_context=None,
                     timeout_seconds=float(self.settings.cursor_agent_timeout),
-                    resume_chat_id=rec.cursor_chat_id,
+                    resume_chat_id=apply_chat_id,
                     inject_prompt_template=False,
                     proc_slot=proc_slot,
                     soft_wall=False,

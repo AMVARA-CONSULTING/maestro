@@ -17,6 +17,8 @@ from maestro.debate import (
     looks_like_debate_cue,
     parse_debate_job,
     parse_debate_verdict,
+    build_debate_apply_prompt,
+    prepare_debate_apply_workspace,
     prepare_debate_workspace,
     write_debate_round_files,
     cleanup_debate_workspace,
@@ -66,6 +68,17 @@ def main() -> int:
             prior_critiques=[],
         )
         assert "Test" in (ws / "plan_current.md").read_text()
+        apply_ws = prepare_debate_apply_workspace(ws)
+        assert (apply_ws / "AGENTS.md").is_file()
+        prompt = build_debate_apply_prompt(
+            plan="# Plan\nTopic B only",
+            feedback="Add a rollback step",
+        )
+        assert "Topic B only" in prompt
+        assert "rollback" in prompt
+        assert "not the persist thread" in prompt.casefold()
+        assert "this persist session" not in prompt.casefold()
+        assert "earlier debate" in prompt
         cleanup_debate_workspace(ws)
         assert not ws.exists()
 

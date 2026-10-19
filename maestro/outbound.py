@@ -18,6 +18,7 @@ _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
 _DOC_SUFFIXES = frozenset(
     {
         ".json",
+        ".jsonl",
         ".html",
         ".htm",
         ".txt",

@@ -32,6 +32,9 @@ _IMAGE_SUFFIXES = {
 _DOC_CONTENT_TYPES = {
     "application/pdf",
     "application/json",
+    "application/jsonl",
+    "application/x-ndjson",
+    "application/ndjson",
     "application/xml",
     "application/x-yaml",
     "application/yaml",
@@ -52,6 +55,7 @@ _DOC_SUFFIXES = {
     ".md",
     ".markdown",
     ".json",
+    ".jsonl",
     ".csv",
     ".yml",
     ".yaml",

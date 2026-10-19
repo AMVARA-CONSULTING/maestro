@@ -522,7 +522,7 @@ class MaestroBot(discord.Client):
             parts.append(
                 "Outbound Discord files: save under "
                 f"`{outbound_dir}` (create the directory if needed). "
-                "Allowed: images (PNG/JPEG/GIF/WebP), JSON, HTML, TXT/MD/CSV/LOG, "
+                "Allowed: images (PNG/JPEG/GIF/WebP), JSON, JSONL, HTML, TXT/MD/CSV/LOG, "
                 "PDF, SVG, XML/YAML, .red, ZIP, WebM. "
                 "Maestro attaches those files to Discord after this turn. "
                 "Do not rely on markdown image links for Discord delivery. "

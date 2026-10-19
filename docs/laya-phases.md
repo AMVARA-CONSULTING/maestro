@@ -27,6 +27,7 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 * Same loop: scrubbed bundle → `{verdict: needs_work|ok, critique, maestro_prompt}` → primary thread fixes → TTL **3**.
 * **Triggers (persist thread only):** slash **`/debate`** (optional focus text) and/or explicit NL cue; optional strict Laya `debate` detect; fail-open to primary Cursor.
 * **Final reply:** Maestro posts decisions + **changes to the current idea/plan** (not a raw peer transcript).
+* **Peer injection (locked):** workspace = **tmp dir only**; plan = **last thread message** (+ `/debate` focus); **unrestricted web** research; scrubbed bundle (digest, round n/3, catalog hint); JSON verdict out. No project tree, no secrets, no full Discord dump.
 
 ## Phase 2 gates (live)
 

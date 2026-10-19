@@ -13,7 +13,7 @@ Last rollup: **2026-10-19** · Maestro **v0.5.14** (Phase 4 plan redesign).
 | 1 Decide contract | [#8300](https://redmine.amvara.de/issues/8300) | **Done** | `POST /api/decide` on amvara8 `ollaya` `:11435`; recipes in CONTEXT |
 | 2 Client + gates | [#8301](https://redmine.amvara.de/issues/8301) | **Done** | Gates wired; see below |
 | 3 Thread-first Web UI | [#8302](https://redmine.amvara.de/issues/8302) | **SLEEP** | Not started |
-| 4 Plan debate | [#8303](https://redmine.amvara.de/issues/8303) | **SLEEP** | Ephemeral second Cursor (`gpt-5.6-sol`); **no** OpenAI API key |
+| 4 Plan debate | [#8303](https://redmine.amvara.de/issues/8303) | **Implementing** (v0.5.15) | Ephemeral second Cursor (`gpt-5.6-sol`); `/debate`; **no** OpenAI API key |
 | 5 Docs / acceptance | [#8304](https://redmine.amvara.de/issues/8304) | **Done** (this rollup) | Tracked doc = this file |
 | HTTP API ca-only | [#8305](https://redmine.amvara.de/issues/8305) | **SLEEP** | Not started |
 
@@ -57,5 +57,6 @@ Transport: `ssh amvara8` + curl to `http://127.0.0.1:11435/api/decide` (optional
 ## Wake next
 
 1. Improve harm model / criteria until scores are coherent → turn `MAESTRO_LAYA_HARM_BLOCK` on.  
-2. Phase 4 (#8303) when Luipy asks to implement the Cursor debate peer (no API key needed).  
+2. Phase 4 (#8303): runtime shipped in **v0.5.15** — `/restart_maestro` then try `/debate` in a persist thread.  
+
 3. Phase 3 (#8302) / HTTP API (#8305) when Luipy wakes them.

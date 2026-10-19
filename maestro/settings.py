@@ -85,6 +85,10 @@ class Settings:
     #: Rewrite only when Laya is quite sure (prefer send / fail-open).
     laya_rewrite_min_confidence: float = 0.60
     laya_reply_max_rewrites: int = 3
+    #: Phase 4 debate peer (#8303): ephemeral Cursor model id (not Discord picker).
+    debate_cursor_model: str = "gpt-5.6-sol"
+    debate_max_rounds: int = 3
+    debate_timeout_s: float = 600.0
 
     @property
     def allowed_user_id(self) -> int:
@@ -458,6 +462,24 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     if laya_reply_max_rewrites > 5:
         laya_reply_max_rewrites = 5
 
+    debate_cursor_model = (
+        os.environ.get("MAESTRO_DEBATE_CURSOR_MODEL") or "gpt-5.6-sol"
+    ).strip() or "gpt-5.6-sol"
+    try:
+        debate_max_rounds = int(os.environ.get("MAESTRO_DEBATE_MAX_ROUNDS") or 3)
+    except (TypeError, ValueError):
+        debate_max_rounds = 3
+    if debate_max_rounds < 1:
+        debate_max_rounds = 1
+    if debate_max_rounds > 5:
+        debate_max_rounds = 5
+    try:
+        debate_timeout_s = float(os.environ.get("MAESTRO_DEBATE_TIMEOUT_S") or 600)
+    except (TypeError, ValueError):
+        debate_timeout_s = 600.0
+    if debate_timeout_s < 60.0:
+        debate_timeout_s = 60.0
+
     homes = _load_homes(discord_cfg if isinstance(discord_cfg, dict) else {})
     primary = homes[0] if homes else DiscordHome(guild_id=0, channel_id=0)
     discord_cfg_dict = discord_cfg if isinstance(discord_cfg, dict) else {}
@@ -549,4 +571,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_reply_min_confidence=laya_reply_min_confidence,
         laya_rewrite_min_confidence=laya_rewrite_min_confidence,
         laya_reply_max_rewrites=laya_reply_max_rewrites,
+        debate_cursor_model=debate_cursor_model,
+        debate_max_rounds=debate_max_rounds,
+        debate_timeout_s=debate_timeout_s,
     )

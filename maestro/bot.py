@@ -42,6 +42,22 @@ from maestro.cursor_agent import (
     wants_ask_mode,
     write_rendered_prompt,
 )
+from maestro.debate import (
+    SESSION_CONTEXT as DEBATE_SESSION_CONTEXT,
+    USER_REQUEST as DEBATE_USER_REQUEST,
+    cleanup_debate_workspace,
+    debate_focus_from_nl,
+    encode_debate_job,
+    extract_constraints_hint,
+    format_final_debate_reply,
+    is_status_like_bot_message,
+    looks_like_debate_cue,
+    parse_debate_job,
+    parse_debate_verdict,
+    prepare_debate_workspace,
+    strip_maestro_header,
+    write_debate_round_files,
+)
 from maestro.cursor_models import (
     CURSOR_MODEL_AUTO,
     CURSOR_MODEL_LABELS,
@@ -127,6 +143,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
+• `/debate` `[focus]` — **inside** persist thread: ephemeral peer (`gpt-5.6-sol`) debates the latest Maestro plan (queue if busy; TTL 3)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session (`clean` = no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
@@ -861,6 +878,19 @@ class MaestroBot(discord.Client):
         )
         async def ca_usage_cmd(interaction: discord.Interaction) -> None:
             await bot._run_ca_usage(interaction)
+
+        @self.tree.command(
+            name="debate",
+            description="Debate the current plan with an ephemeral Cursor peer (persist thread)",
+        )
+        @app_commands.describe(
+            focus="Optional focus / brief (default: debate the latest Maestro plan)",
+        )
+        async def debate_cmd(
+            interaction: discord.Interaction,
+            focus: str | None = None,
+        ) -> None:
+            await bot._run_debate_slash(interaction, focus=focus or "")
 
         @self.tree.command(
             name="stop_ca",
@@ -1973,6 +2003,232 @@ class MaestroBot(discord.Client):
             self._arm_thread_ttl(thread.id)
         return thread
 
+    async def _run_debate_slash(
+        self, interaction: discord.Interaction, *, focus: str
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        ch = interaction.channel
+        if not isinstance(ch, discord.Thread):
+            await interaction.response.send_message(
+                "`/debate` only works **inside** a Maestro persist thread.",
+                ephemeral=True,
+            )
+            return
+        rec = self.sessions.get_active(ch.id)
+        if rec is None:
+            await interaction.response.send_message(
+                "No active Maestro session for this thread.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.response.defer(ephemeral=False, thinking=False)
+        except discord.HTTPException as e:
+            if is_unknown_interaction_error(e):
+                return
+            raise
+        self._cancel_thread_ttl(ch.id)
+        job = encode_debate_job(focus or "")
+        status, pos = await self.thread_queues.enqueue(ch.id, job)
+        if status == "started":
+            await self._edit_interaction(
+                interaction,
+                f"**Debate** · started · peer `{self.settings.debate_cursor_model}`",
+            )
+            return
+        if status == "queued":
+            await self._edit_interaction(
+                interaction,
+                f"**Debate** · queued (#{pos}). Runs after the current turn.",
+            )
+            return
+        await self._edit_interaction(
+            interaction,
+            f"**Queue full** (max {_QUEUE_MAX}). Wait, `/stop_ca`, or `/thread_end`.",
+        )
+
+    async def _fetch_last_maestro_plan(
+        self, channel: discord.Thread
+    ) -> str | None:
+        """Latest non-status Maestro message body (plan source)."""
+        me = self.user
+        if me is None:
+            return None
+        try:
+            async for msg in channel.history(limit=40):
+                if msg.author.id != me.id:
+                    continue
+                content = msg.content or ""
+                if is_status_like_bot_message(content):
+                    continue
+                body = strip_maestro_header(content)
+                if body.strip():
+                    return body.strip()
+        except discord.HTTPException as e:
+            logger.warning("debate plan history failed: %s", e)
+        return None
+
+    async def _run_debate_loop(
+        self,
+        *,
+        thread_id: int,
+        channel: discord.Thread,
+        rec: SessionRecord,
+        focus: str,
+        set_status: Callable[..., Awaitable[bool | None]],
+        send_extra: Callable[[str], Awaitable[None]],
+        proc_slot: AgentProcSlot,
+    ) -> None:
+        """Ephemeral peer TTL loop; primary agent applies needs_work mid-loop."""
+        _ = send_extra  # peer critiques stay internal; primary fixes are silent
+        max_rounds = int(self.settings.debate_max_rounds)
+        peer_model = (self.settings.debate_cursor_model or "gpt-5.6-sol").strip()
+        timeout_s = float(self.settings.debate_timeout_s)
+        secrets = self._secret_literals()
+
+        plan = await self._fetch_last_maestro_plan(channel)
+        if not plan:
+            await set_status(
+                "**Debate** · no Maestro plan message found. "
+                "Ask Maestro for a plan first, then `/debate`.",
+                reliable=True,
+            )
+            return
+
+        project = self.catalog.get(rec.project_id)
+        if project is not None:
+            catalog_hint = (
+                f"`{rec.project_id}` @ `{project.host}` — "
+                f"{(project.summary or '')[:120]}"
+            )
+        else:
+            catalog_hint = f"`{rec.project_id}`"
+        constraints = extract_constraints_hint(plan)
+        digest = f"Persist thread debating plan for `{rec.project_id}`."
+
+        templates = self.settings.prompts_dir / "debate-peer"
+        tmp: Path | None = None
+        prior: list[str] = []
+        last_verdict = None
+        rounds_used = 0
+        try:
+            tmp = prepare_debate_workspace(
+                state_dir=self.settings.state_dir,
+                templates_dir=templates,
+                thread_id=thread_id,
+            )
+            primary_ws = Path(rec.workspace)
+            primary_model = resolve_cursor_model(
+                rec.cursor_model or CURSOR_MODEL_AUTO
+            )
+
+            for n in range(1, max_rounds + 1):
+                rounds_used = n
+                await set_status(f"**debate peer {n}/{max_rounds}**…")
+                write_debate_round_files(
+                    tmp,
+                    plan_current=plan,
+                    focus=focus,
+                    round_n=n,
+                    max_rounds=max_rounds,
+                    catalog_hint=catalog_hint,
+                    operator_constraints=constraints,
+                    thread_digest=digest,
+                    prior_critiques=prior,
+                    secret_literals=secrets,
+                )
+                peer = await call_cursor_agent_session(
+                    bin_path=self.settings.cursor_agent_bin,
+                    workspace=tmp,
+                    prompt_path=None,
+                    state_dir=self.settings.state_dir,
+                    user_request=DEBATE_USER_REQUEST,
+                    model=peer_model,
+                    session_context=DEBATE_SESSION_CONTEXT,
+                    timeout_seconds=timeout_s,
+                    resume_chat_id=None,
+                    inject_prompt_template=False,
+                    proc_slot=proc_slot,
+                    soft_wall=False,
+                    backend="cursor",
+                    cli_mode="agent",
+                )
+                verdict = parse_debate_verdict(peer.stdout or "")
+                if verdict is None:
+                    logger.warning(
+                        "debate peer unparseable thread=%s round=%s exit=%s",
+                        thread_id,
+                        n,
+                        peer.exit_code,
+                    )
+                    await set_status(
+                        format_final_debate_reply(
+                            verdict=None,
+                            plan_current=plan,
+                            rounds_used=rounds_used,
+                            max_rounds=max_rounds,
+                            secret_literals=secrets,
+                        ),
+                        reliable=True,
+                    )
+                    return
+                last_verdict = verdict
+                if verdict.ok:
+                    break
+                prior.append(verdict.critique or verdict.maestro_prompt or "(no critique)")
+                if n >= max_rounds:
+                    break
+                # Apply feedback via primary persist agent (silent to Discord).
+                await set_status(
+                    f"**debate peer {n}/{max_rounds}** · applying feedback…"
+                )
+                fix_prompt = (
+                    verdict.maestro_prompt
+                    or f"Revise the current plan using this critique:\n\n{verdict.critique}"
+                )
+                fix_prompt = (
+                    "You are refining the plan in this persist session after a debate peer review.\n"
+                    "Update the plan in your reply. Do not run fleet changes unless the plan already required them.\n\n"
+                    f"{fix_prompt}"
+                )
+                fix = await call_cursor_agent_session(
+                    bin_path=self.settings.cursor_agent_bin,
+                    workspace=primary_ws,
+                    prompt_path=None,
+                    state_dir=self.settings.state_dir,
+                    user_request=fix_prompt,
+                    model=primary_model.cli_model,
+                    session_context=None,
+                    timeout_seconds=float(self.settings.cursor_agent_timeout),
+                    resume_chat_id=rec.cursor_chat_id,
+                    inject_prompt_template=False,
+                    proc_slot=proc_slot,
+                    soft_wall=False,
+                    backend=primary_model.backend,
+                    agent_local_bin=self.settings.agent_local_bin,
+                    ollama_base_url=self.settings.ollama_base_url,
+                    ollama_api_key=self.settings.ollama_api_key,
+                    cli_mode="agent",
+                )
+                new_plan = strip_maestro_header(fix.stdout or "").strip()
+                if new_plan:
+                    plan = new_plan
+
+            await set_status(
+                format_final_debate_reply(
+                    verdict=last_verdict,
+                    plan_current=plan,
+                    rounds_used=rounds_used,
+                    max_rounds=max_rounds,
+                    secret_literals=secrets,
+                ),
+                reliable=True,
+            )
+        finally:
+            cleanup_debate_workspace(tmp)
+
     async def _handle_queued_thread_turn(self, thread_id: int, text: str) -> None:
         self._cancel_thread_ttl(thread_id)
         rec = self.sessions.get_active(thread_id)
@@ -1988,18 +2244,28 @@ class MaestroBot(discord.Client):
         if not isinstance(channel, discord.Thread):
             return
 
+        debate_focus = parse_debate_job(text)
+        is_debate = debate_focus is not None
         self._last_thread_text[thread_id] = text
-        self._track_mentioned_issues(thread_id, text)
-        file_count = count_attached_files_in_prompt(text)
-        preview = status_preview(text, file_count=file_count)
+        if not is_debate:
+            self._track_mentioned_issues(thread_id, text)
+        file_count = 0 if is_debate else count_attached_files_in_prompt(text)
+        if is_debate:
+            preview = (debate_focus or "current plan")[:120]
+            busy_line = (
+                f"**Busy** · debate peer · "
+                f"`{self.settings.debate_cursor_model}`…\n> {preview}"
+            )
+        else:
+            preview = status_preview(text, file_count=file_count)
+            busy_line = (
+                f"**Busy** · running resume · "
+                f"`{rec.cursor_model or CURSOR_MODEL_AUTO}`…\n> {preview}"
+            )
         stop_view = StopCaView(self, thread_id)
         slot = AgentProcSlot()
         self._thread_slots[thread_id] = slot
-        status_msg = await channel.send(
-            f"**Busy** · running resume · `{rec.cursor_model or CURSOR_MODEL_AUTO}`…\n"
-            f"> {preview}",
-            view=stop_view,
-        )
+        status_msg = await channel.send(busy_line, view=stop_view)
         keep_stop = True
 
         async def set_status(content: str, *, reliable: bool = False) -> bool:
@@ -2054,6 +2320,36 @@ class MaestroBot(discord.Client):
                 return await channel.send(body)
 
             await send_text(content, send=_send, limit=_DISCORD_MSG_MAX)
+
+        if is_debate:
+            try:
+                await self._run_debate_loop(
+                    thread_id=thread_id,
+                    channel=channel,
+                    rec=rec,
+                    focus=debate_focus or "",
+                    set_status=set_status,
+                    send_extra=send_extra,
+                    proc_slot=slot,
+                )
+            except AgentCancelled:
+                logger.info("debate stopped thread=%s", thread_id)
+            except Exception:
+                logger.exception("debate loop failed thread=%s", thread_id)
+                try:
+                    await set_status("**Debate failed** · see Maestro logs.", reliable=True)
+                except Exception:
+                    pass
+            finally:
+                keep_stop = False
+                stop_view.stop()
+                try:
+                    await status_msg.edit(view=None)
+                except discord.HTTPException:
+                    pass
+                if self._thread_slots.get(thread_id) is slot:
+                    self._thread_slots.pop(thread_id, None)
+            return
 
         workspace = Path(rec.workspace)
         project = self.catalog.get(rec.project_id)
@@ -2610,7 +2906,12 @@ class MaestroBot(discord.Client):
                     return
                 self._track_mentioned_issues(message.channel.id, text)
                 self._cancel_thread_ttl(message.channel.id)
-                status, pos = await self.thread_queues.enqueue(message.channel.id, text)
+                job = text
+                if looks_like_debate_cue(text):
+                    job = encode_debate_job(debate_focus_from_nl(text))
+                status, pos = await self.thread_queues.enqueue(
+                    message.channel.id, job
+                )
                 if status == "started":
                     return
                 if status == "queued":

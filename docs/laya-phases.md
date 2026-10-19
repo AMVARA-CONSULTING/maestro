@@ -25,7 +25,8 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 * Default peer model: `gpt-5.6-sol` (`MAESTRO_DEBATE_CURSOR_MODEL`).
 * Strict role: senior plan refiner + **web research** (docs, best practices). No fleet SSH / Discord / secrets.
 * Same loop: scrubbed bundle → `{verdict: needs_work|ok, critique, maestro_prompt}` → primary thread fixes → TTL **3**.
-* Persist-thread only; explicit NL cue (+ optional strict Laya `debate` detect); fail-open to primary Cursor.
+* **Triggers (persist thread only):** slash **`/debate`** (optional focus text) and/or explicit NL cue; optional strict Laya `debate` detect; fail-open to primary Cursor.
+* **Final reply:** Maestro posts decisions + **changes to the current idea/plan** (not a raw peer transcript).
 
 ## Phase 2 gates (live)
 

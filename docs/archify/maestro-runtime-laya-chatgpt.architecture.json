@@ -23,7 +23,7 @@
         "id": "debate",
         "label": "Cursor debate peer",
         "focus": ["maestro", "chatgpt", "cursor"],
-        "note": "Ephemeral second Cursor (gpt-5.6-sol): Maestro debate n/3, peer verdict, then debate fix into primary Cursor. No OpenAI API key."
+        "note": "Trigger /debate (persist) or NL. Ephemeral second Cursor (gpt-5.6-sol) n/3 → fix into primary → final reply = decisions + plan deltas. No OpenAI API key."
       }
     ]
   },

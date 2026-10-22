@@ -77,6 +77,11 @@ class Settings:
     #: Fine-tuned harm checkpoint (PyTorch sidecar on amvara8 :11436).
     laya_harm_model: str = "laya:harm-intent-multilingual"
     laya_harm_decide_port: int = 11436
+    #: Fine-tuned catalog_project checkpoint (PyTorch sidecar :11437).
+    laya_catalog_model: str = "laya:catalog-project-multilingual"
+    laya_catalog_decide_port: int = 11437
+    #: Min confidence to bind a catalog id (stricter than session_mode).
+    laya_catalog_min_confidence: float = 0.45
     laya_timeout_s: float = 3.5
     laya_min_confidence: float = 0.30
     #: High bar if harm_block is on (model has many false positives).
@@ -451,6 +456,24 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_harm_decide_port = 11436
     if laya_harm_decide_port < 1 or laya_harm_decide_port > 65535:
         laya_harm_decide_port = 11436
+    laya_catalog_model = (
+        os.environ.get("MAESTRO_LAYA_CATALOG_MODEL")
+        or "laya:catalog-project-multilingual"
+    ).strip() or "laya:catalog-project-multilingual"
+    try:
+        laya_catalog_decide_port = int(
+            os.environ.get("MAESTRO_LAYA_CATALOG_DECIDE_PORT") or 11437
+        )
+    except (TypeError, ValueError):
+        laya_catalog_decide_port = 11437
+    if laya_catalog_decide_port < 1 or laya_catalog_decide_port > 65535:
+        laya_catalog_decide_port = 11437
+    try:
+        laya_catalog_min_confidence = float(
+            os.environ.get("MAESTRO_LAYA_CATALOG_MIN_CONFIDENCE") or 0.45
+        )
+    except (TypeError, ValueError):
+        laya_catalog_min_confidence = 0.45
     laya_timeout_s = float(os.environ.get("MAESTRO_LAYA_TIMEOUT_S") or 3.5)
     if laya_timeout_s < 1.0:
         laya_timeout_s = 1.0
@@ -581,6 +604,9 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_model=laya_model,
         laya_harm_model=laya_harm_model,
         laya_harm_decide_port=laya_harm_decide_port,
+        laya_catalog_model=laya_catalog_model,
+        laya_catalog_decide_port=laya_catalog_decide_port,
+        laya_catalog_min_confidence=laya_catalog_min_confidence,
         laya_timeout_s=laya_timeout_s,
         laya_min_confidence=laya_min_confidence,
         laya_harm_min_confidence=laya_harm_min_confidence,

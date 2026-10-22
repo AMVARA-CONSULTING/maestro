@@ -356,19 +356,26 @@ def _is_benign_prose_or_filter_test(text: str) -> bool:
 
 
 def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
+    """Catalog bind question (matches catalog-project fine-tune criteria style)."""
     criteria: dict[str, str] = {
-        LAYA_UNBOUND: "Truly unclear which catalog project; leave unbound",
+        LAYA_UNBOUND: (
+            "Unbound / not in catalog / unclear / fleet-wide search"
+        ),
     }
     for p in candidates:
         summary = (p.summary or "").strip().replace("\n", " ")
-        if len(summary) > 120:
-            summary = summary[:117] + "…"
-        criteria[p.id] = f"host={p.host} · {summary}"
+        if len(summary) > 40:
+            summary = summary[:40]
+        host = f"host={p.host}"
+        criteria[p.id] = f"{host} · {summary}" if summary else host
     return {
         "type": "choice",
         "instructions": (
             "Pick exactly one catalog project id from the criteria keys, "
-            "or none if unbound. Never invent a host or id not listed."
+            "or none if unbound. Never invent a host or id not listed. "
+            "Use none when the ask is fleet-wide, an unknown external repo, "
+            "research outside the catalog, or the project is unclear. "
+            "Do not bind a nearby project when unsure."
         ),
         "criteria": criteria,
     }
@@ -436,6 +443,9 @@ class LayaClient:
         keepalive: str = "5m",
         harm_model: str = "laya:harm-intent-multilingual",
         harm_decide_port: int = 11436,
+        catalog_model: str = "laya:catalog-project-multilingual",
+        catalog_decide_port: int = 11437,
+        catalog_min_confidence: float | None = None,
     ) -> None:
         self.enabled = enabled
         self.ssh_host = ssh_host.strip() or "amvara8"
@@ -445,9 +455,20 @@ class LayaClient:
             (harm_model or "").strip() or "laya:harm-intent-multilingual"
         )
         self.harm_decide_port = int(harm_decide_port) if harm_decide_port else 11436
+        self.catalog_model = (
+            (catalog_model or "").strip() or "laya:catalog-project-multilingual"
+        )
+        self.catalog_decide_port = (
+            int(catalog_decide_port) if catalog_decide_port else 11437
+        )
         self.timeout_s = max(1.0, float(timeout_s))
         self.min_confidence = float(min_confidence)
         self.harm_min_confidence = float(harm_min_confidence)
+        self.catalog_min_confidence = (
+            float(catalog_min_confidence)
+            if catalog_min_confidence is not None
+            else max(self.min_confidence, 0.45)
+        )
         self.reply_min_confidence = float(reply_min_confidence)
         self.rewrite_min_confidence = float(rewrite_min_confidence)
         self.keepalive = keepalive
@@ -593,7 +614,9 @@ class LayaClient:
             state=state,
             questions={"catalog_project": q},
             allowed_by_qid={"catalog_project": allowed},
-            min_conf_by_qid={"catalog_project": self.min_confidence},
+            min_conf_by_qid={"catalog_project": self.catalog_min_confidence},
+            model=self.catalog_model,
+            decide_port=self.catalog_decide_port,
         )
         return result.get("catalog_project")
 

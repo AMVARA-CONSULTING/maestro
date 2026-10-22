@@ -240,6 +240,9 @@ def main() -> int:
             rewrite_min_confidence=settings.laya_rewrite_min_confidence,
             harm_model=settings.laya_harm_model,
             harm_decide_port=settings.laya_harm_decide_port,
+            catalog_model=settings.laya_catalog_model,
+            catalog_decide_port=settings.laya_catalog_decide_port,
+            catalog_min_confidence=settings.laya_catalog_min_confidence,
         )
 
     async def _async_main() -> None:

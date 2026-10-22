@@ -48,6 +48,8 @@ Transport: `ssh amvara8` + curl to `http://127.0.0.1:11435/api/decide` (optional
 
 **Why:** `laya:multilingual` returned **incoherent / false-positive** harm scores on normal operator Spanish and filter/UX tests (examples: “revisa el flujo…” → harmful ~0.95; “párrafo raro / triggerear Laya” → harmful ~0.99). Trust boundary for Discord remains **allowlisted operators**.
 
+**Harm model (v0.5.18):** fine-tune `laya:harm-intent-multilingual` served by a PyTorch sidecar on amvara8 `:11436` (`scripts/laya_harm_serve_decide.py`). Other gates stay on ollaya `laya:multilingual` `:11435`. Hard-block still defaults off.
+
 **Re-enable later:** set `MAESTRO_LAYA_HARM_BLOCK=1` after the model scores are stable. Block bar (if on): `MAESTRO_LAYA_HARM_MIN_CONFIDENCE` (default `0.85`). Criteria and benign-prose override remain in code for that path.
 
 ## Archify / site

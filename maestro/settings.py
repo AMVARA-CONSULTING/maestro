@@ -74,12 +74,15 @@ class Settings:
     #: Optional direct URL (e.g. tunnel). Empty → SSH + curl on laya_ssh_host.
     laya_url: str = ""
     laya_model: str = "laya:multilingual"
+    #: Fine-tuned harm checkpoint (PyTorch sidecar on amvara8 :11436).
+    laya_harm_model: str = "laya:harm-intent-multilingual"
+    laya_harm_decide_port: int = 11436
     laya_timeout_s: float = 3.5
     laya_min_confidence: float = 0.30
     #: High bar if harm_block is on (model has many false positives).
     laya_harm_min_confidence: float = 0.85
     #: When False (default), never block on harm_intent — allowlisted ops only.
-    #: Laya:multilingual mislabels normal Spanish ops as harmful at high conf.
+    #: Keep off until the harm fine-tune is trusted in production.
     laya_harm_block: bool = False
     laya_reply_min_confidence: float = 0.25
     #: Rewrite only when Laya is quite sure (prefer send / fail-open).
@@ -436,6 +439,18 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     laya_model = (
         os.environ.get("MAESTRO_LAYA_MODEL") or "laya:multilingual"
     ).strip() or "laya:multilingual"
+    laya_harm_model = (
+        os.environ.get("MAESTRO_LAYA_HARM_MODEL")
+        or "laya:harm-intent-multilingual"
+    ).strip() or "laya:harm-intent-multilingual"
+    try:
+        laya_harm_decide_port = int(
+            os.environ.get("MAESTRO_LAYA_HARM_DECIDE_PORT") or 11436
+        )
+    except (TypeError, ValueError):
+        laya_harm_decide_port = 11436
+    if laya_harm_decide_port < 1 or laya_harm_decide_port > 65535:
+        laya_harm_decide_port = 11436
     laya_timeout_s = float(os.environ.get("MAESTRO_LAYA_TIMEOUT_S") or 3.5)
     if laya_timeout_s < 1.0:
         laya_timeout_s = 1.0
@@ -564,6 +579,8 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_ssh_host=laya_ssh_host,
         laya_url=laya_url,
         laya_model=laya_model,
+        laya_harm_model=laya_harm_model,
+        laya_harm_decide_port=laya_harm_decide_port,
         laya_timeout_s=laya_timeout_s,
         laya_min_confidence=laya_min_confidence,
         laya_harm_min_confidence=laya_harm_min_confidence,

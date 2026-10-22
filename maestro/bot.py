@@ -345,6 +345,8 @@ class MaestroBot(discord.Client):
             harm_min_confidence=settings.laya_harm_min_confidence,
             reply_min_confidence=settings.laya_reply_min_confidence,
             rewrite_min_confidence=settings.laya_rewrite_min_confidence,
+            harm_model=settings.laya_harm_model,
+            harm_decide_port=settings.laya_harm_decide_port,
         )
         self.tree = app_commands.CommandTree(self)
         self._register_commands()

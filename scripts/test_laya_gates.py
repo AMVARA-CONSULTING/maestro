@@ -202,6 +202,21 @@ async def test_live_gates(client: LayaClient) -> None:
         raise AssertionError(f"laya reply transport failed: {rq.error}")
     print("OK live_gates")
 
+def test_candidates_prefer_mentioned_domains() -> None:
+    """lu-zero webs must not be dropped by a host-sorted top-40 cap."""
+    settings = load_settings(ROOT)
+    catalog = load_catalog_index(settings.catalog_dir, settings.local_host)
+    text = "Scope ldeluipy.es web and helio3.ldeluipy.es"
+    cands = candidates_for_text(catalog, text)
+    ids = {p.id for p in cands}
+    assert "ldeluipy-es" in ids, ids
+    assert "helio3" in ids, ids
+    # Mentioned projects should lead the shortlist.
+    lead = [p.id for p in cands[:5]]
+    assert "ldeluipy-es" in lead or "helio3" in lead, lead
+    print("OK candidates_prefer_mentioned_domains", lead[:5])
+
+
 def test_session_mode_heuristics() -> None:
     assert looks_like_oneshot_qa("Tell me the version of the km0 digital website")
     assert looks_like_oneshot_qa("qué versión tiene gitlab?")
@@ -218,6 +233,7 @@ def main() -> int:
     test_harm_criteria_prefer_safe()
     test_reply_quality_allows_lang_mix()
     test_session_mode_heuristics()
+    test_candidates_prefer_mentioned_domains()
     assert "ca" in question_session_mode()["criteria"]
     assert "ask_human" not in question_session_mode()["criteria"]
     assert "One-shot" in question_session_mode()["criteria"]["ca"]

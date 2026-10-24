@@ -406,13 +406,39 @@ def question_reply_quality() -> dict[str, Any]:
     }
 
 
+def _project_text_match_score(project: ProjectEntry, blob: str) -> int:
+    """Higher = stronger mention of this project in operator text."""
+    if not blob:
+        return 0
+    score = 0
+    names = (project.id, *project.aliases)
+    for name in names:
+        n = (name or "").casefold().strip()
+        if len(n) < 2:
+            continue
+        if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", blob):
+            score = max(score, 100 + len(n))
+    # Path / summary domains (e.g. /var/www/ldeluipy.es, helio3.ldeluipy.es).
+    for field in (str(project.path or ""), project.summary or ""):
+        f = field.casefold()
+        for token in re.findall(r"[a-z0-9][a-z0-9.-]+\.[a-z]{2,}", f):
+            if len(token) >= 5 and token in blob:
+                score = max(score, 80 + len(token))
+    return score
+
+
 def candidates_for_text(
-    catalog: CatalogIndex, text: str, *, max_items: int = 40
+    catalog: CatalogIndex, text: str, *, max_items: int = 80
 ) -> list[ProjectEntry]:
-    """Host shortlist when host is clear; else compact full active list."""
-    blob = text or ""
+    """Shortlist for catalog_project.
+
+    Prefer projects mentioned in the text (id / aliases / domains). Host hint
+    still narrows when present. Cap is high enough that lu-zero webs are not
+    dropped behind amvara* hosts (bug: max 40 sorted by host hid ldeluipy-es).
+    """
+    blob = (text or "").casefold()
     host_hint: str | None = None
-    m = _HOST_HINT_RE.search(blob)
+    m = _HOST_HINT_RE.search(text or "")
     if m:
         host_hint = m.group(1).casefold()
     active = list(catalog.all_active())
@@ -420,9 +446,26 @@ def candidates_for_text(
         filtered = [p for p in active if p.host.casefold() == host_hint]
         if filtered:
             active = filtered
-    # Prefer shorter summaries first for stable packing; cap length.
-    active.sort(key=lambda p: (p.host, p.id))
-    return active[:max_items]
+
+    scored = [(_project_text_match_score(p, blob), p) for p in active]
+    mentioned = [p for s, p in scored if s > 0]
+    mentioned.sort(
+        key=lambda p: (_project_text_match_score(p, blob), p.id),
+        reverse=True,
+    )
+    rest = [p for s, p in scored if s <= 0]
+    rest.sort(key=lambda p: (p.host, p.id))
+
+    ordered: list[ProjectEntry] = []
+    seen: set[str] = set()
+    for p in mentioned + rest:
+        if p.id in seen:
+            continue
+        seen.add(p.id)
+        ordered.append(p)
+        if len(ordered) >= max_items:
+            break
+    return ordered
 
 
 class LayaClient:

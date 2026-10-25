@@ -104,6 +104,7 @@ python3 /root/bots/maestro/scripts/cdmon_dns.py add example.com \
 5. **No blind mutation retries** on rate-limit / validation / auth errors.
 6. **No secrets on Discord.** Never echo `CDMON_API_KEY`.
 7. **No live DNS mutations** during skill install / self-tests. Mock or read-only only.
+8. **Do not spam the API.** Minimum calls: `zones` once, then `list` only for the target domain(s). Stop when the answer is found. Never fan-out list/create across every zone “just in case”. No polling loops. No retry storms.
 
 ## Verification after a live change
 

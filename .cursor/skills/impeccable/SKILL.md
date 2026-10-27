@@ -9,7 +9,7 @@ disable-model-invocation: true
 license: Apache-2.0
 metadata:
   upstream: "https://github.com/pbakaus/impeccable"
-  upstream_commit: "cf3d2fa07d3ad1814ac5fbbbb5b2043b795eaef1"
+  upstream_commit: "d34c87e1a00989ae8dbdd7f6b30b70f23319e860"
   clone: "/root/outils/impeccable"
   note: "Markdown playbooks only. No npm, no engine binary, no hooks."
 ---
@@ -17,7 +17,7 @@ metadata:
 # Impeccable (Maestro opt-in)
 
 Upstream: [pbakaus/impeccable](https://github.com/pbakaus/impeccable) (Apache-2.0).
-Pinned clone: `/root/outils/impeccable` @ `cf3d2fa`.
+Pinned clone: `/root/outils/impeccable` @ `d34c87e` (near skill-v4.8.0 / cli-v4.8.0).
 
 Same gate as Archify / Brag / Humanizer / code-task: load this skill **only**
 when the operator names it.

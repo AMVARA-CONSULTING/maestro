@@ -9,7 +9,7 @@ disable-model-invocation: true
 license: MIT
 metadata:
   upstream: "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill"
-  upstream_commit: "477bcb28c9812b385cb51a4605ddf30d7b2266e2"
+  upstream_commit: "28b3b8dee8c976df4fa3e94aed4e092ad43fcb03"
   clone: "/root/outils/ui-ux-pro-max-skill"
   note: "Local CSV + Python stdlib search.py only. No npm, no uipro CLI."
 ---
@@ -17,7 +17,7 @@ metadata:
 # UI/UX Pro Max (Maestro opt-in lookup)
 
 Upstream: [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) (MIT).
-Pinned clone: `/root/outils/ui-ux-pro-max-skill` @ `477bcb2`.
+Pinned clone: `/root/outils/ui-ux-pro-max-skill` @ `28b3b8d`.
 
 **Lookup only.** Impeccable owns critique / audit / craft when Luipy names it.
 Load this skill **only** when the operator names Pro Max (or asks for its

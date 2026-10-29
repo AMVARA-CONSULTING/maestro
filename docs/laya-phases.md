@@ -37,7 +37,7 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 |------|------|-------------------|
 | `session_mode` | NL entry only | `ca` vs `ca_persist`; oneshot/persist heuristic on low conf; else Cursor NL router |
 | `catalog_project` | Session /ca start | Catalog id or `none`; fine-tune sidecar `:11437` (v0.5.20 shortlist + v2 ckpt); fail-open to text resolve |
-| `reply_quality` | Pre-send | `send` / `rewrite` (max 3); fail-open send |
+| `reply_quality` | Pre-send | `send` / `rewrite` (max 3); fine-tune sidecar `:11438` (v0.5.21); fail-open send |
 | `harm_intent` | **Temporarily disabled** | See next section |
 
 Transport: `ssh amvara8` + curl to `http://127.0.0.1:11435/api/decide` (optional `MAESTRO_LAYA_URL`). Fail-open everywhere.

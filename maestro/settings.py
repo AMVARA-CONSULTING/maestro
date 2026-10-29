@@ -82,6 +82,9 @@ class Settings:
     laya_catalog_decide_port: int = 11437
     #: Min confidence to bind a catalog id (stricter than session_mode).
     laya_catalog_min_confidence: float = 0.45
+    #: Fine-tuned reply_quality checkpoint (PyTorch sidecar :11438).
+    laya_reply_model: str = "laya:reply-quality-multilingual"
+    laya_reply_decide_port: int = 11438
     laya_timeout_s: float = 3.5
     laya_min_confidence: float = 0.30
     #: High bar if harm_block is on (model has many false positives).
@@ -91,7 +94,7 @@ class Settings:
     laya_harm_block: bool = False
     laya_reply_min_confidence: float = 0.25
     #: Rewrite only when Laya is quite sure (prefer send / fail-open).
-    laya_rewrite_min_confidence: float = 0.60
+    laya_rewrite_min_confidence: float = 0.70
     laya_reply_max_rewrites: int = 3
     #: Phase 4 debate peer (#8303): ephemeral Cursor model id (not Discord picker).
     debate_cursor_model: str = "gpt-5.6-sol"
@@ -474,6 +477,18 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         )
     except (TypeError, ValueError):
         laya_catalog_min_confidence = 0.45
+    laya_reply_model = (
+        os.environ.get("MAESTRO_LAYA_REPLY_MODEL")
+        or "laya:reply-quality-multilingual"
+    ).strip() or "laya:reply-quality-multilingual"
+    try:
+        laya_reply_decide_port = int(
+            os.environ.get("MAESTRO_LAYA_REPLY_DECIDE_PORT") or 11438
+        )
+    except (TypeError, ValueError):
+        laya_reply_decide_port = 11438
+    if laya_reply_decide_port < 1 or laya_reply_decide_port > 65535:
+        laya_reply_decide_port = 11438
     laya_timeout_s = float(os.environ.get("MAESTRO_LAYA_TIMEOUT_S") or 3.5)
     if laya_timeout_s < 1.0:
         laya_timeout_s = 1.0
@@ -490,7 +505,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         os.environ.get("MAESTRO_LAYA_REPLY_MIN_CONFIDENCE") or 0.25
     )
     laya_rewrite_min_confidence = float(
-        os.environ.get("MAESTRO_LAYA_REWRITE_MIN_CONFIDENCE") or 0.60
+        os.environ.get("MAESTRO_LAYA_REWRITE_MIN_CONFIDENCE") or 0.70
     )
     laya_reply_max_rewrites = int(
         os.environ.get("MAESTRO_LAYA_REPLY_MAX_REWRITES") or 3
@@ -607,6 +622,8 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_catalog_model=laya_catalog_model,
         laya_catalog_decide_port=laya_catalog_decide_port,
         laya_catalog_min_confidence=laya_catalog_min_confidence,
+        laya_reply_model=laya_reply_model,
+        laya_reply_decide_port=laya_reply_decide_port,
         laya_timeout_s=laya_timeout_s,
         laya_min_confidence=laya_min_confidence,
         laya_harm_min_confidence=laya_harm_min_confidence,

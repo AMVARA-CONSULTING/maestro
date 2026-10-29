@@ -71,8 +71,10 @@ def test_harm_criteria_prefer_safe() -> None:
 def test_reply_quality_allows_lang_mix() -> None:
     q = question_reply_quality()
     blob = (q["instructions"] + " " + " ".join(q["criteria"].values())).lower()
-    assert "mix" in blob
-    assert "not language mix" in blob or "do not rewrite for language" in blob
+    assert "clarity" in blob or "structure" in blob
+    assert "language" in blob
+    assert "never" in blob or "do not" in blob
+    assert "gibberish" in blob
     print("OK reply_quality_allows_lang_mix")
 
 
@@ -240,7 +242,7 @@ def main() -> int:
     assert "harmful" in question_harm_intent()["criteria"]
     settings = load_settings(ROOT)
     assert settings.laya_harm_min_confidence >= 0.80
-    assert settings.laya_rewrite_min_confidence >= 0.50
+    assert settings.laya_rewrite_min_confidence >= 0.70
     assert settings.laya_harm_block is False, "harm hard-block must default off"
 
     def _client() -> LayaClient:
@@ -259,6 +261,8 @@ def main() -> int:
             catalog_model=settings.laya_catalog_model,
             catalog_decide_port=settings.laya_catalog_decide_port,
             catalog_min_confidence=settings.laya_catalog_min_confidence,
+            reply_model=settings.laya_reply_model,
+            reply_decide_port=settings.laya_reply_decide_port,
         )
 
     async def _async_main() -> None:

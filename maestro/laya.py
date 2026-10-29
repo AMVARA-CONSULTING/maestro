@@ -385,25 +385,36 @@ def question_reply_quality() -> dict[str, Any]:
     return {
         "type": "choice",
         "instructions": (
-            "Compare the draft Discord reply to the user request. "
-            "Prefer send. Operators are technical and often mix Spanish with "
-            "English terms (host, container, path, service names) — that is "
-            "fine; do NOT rewrite for language mix or for English drafts "
-            "when the user wrote Spanish (or the reverse). "
-            "Pick rewrite ONLY for clear gibberish, empty filler, or "
-            "completely off-topic text. Short real answers → send."
+            "Judge whether the draft Discord reply is clear and useful for "
+            "the user request. Prefer send. Judge clarity and structure only. "
+            "Language does not matter: Spanish, English, Catalan, or any mix "
+            "with English tech terms (host, container, path, service, version) "
+            "is fine. Do NOT pick rewrite because languages differ or mix. "
+            "Pick rewrite ONLY for clear gibberish, empty/whitespace filler, "
+            "or a draft that is completely off-topic / does not answer. "
+            "Short real answers → send."
         ),
         "criteria": {
             "send": (
-                "Real answer to the request; Spanish/English mix and tech "
-                "English terms are OK; short answers OK"
+                "Clear, structured answer to the request (any language or "
+                "tech mix OK; short OK)"
             ),
             "rewrite": (
-                "Clear gibberish, empty filler, or completely off-topic — "
-                "not language mix"
+                "Gibberish, empty filler, or completely off-topic — never "
+                "for language choice or language mix"
             ),
         },
     }
+
+
+def format_reply_quality_state(user_text: str, draft: str) -> str:
+    """State blob for reply_quality decide / fine-tune rows."""
+    return (
+        "Judge this draft Discord reply before send.\n"
+        "Clarity and structure matter. Language mix is fine.\n"
+        f"User request:\n{user_text or ''}\n\n"
+        f"Draft:\n{draft or ''}"
+    )
 
 
 def _project_text_match_score(project: ProjectEntry, blob: str) -> int:
@@ -482,13 +493,15 @@ class LayaClient:
         min_confidence: float,
         harm_min_confidence: float,
         reply_min_confidence: float,
-        rewrite_min_confidence: float = 0.60,
+        rewrite_min_confidence: float = 0.70,
         keepalive: str = "5m",
         harm_model: str = "laya:harm-intent-multilingual",
         harm_decide_port: int = 11436,
         catalog_model: str = "laya:catalog-project-multilingual",
         catalog_decide_port: int = 11437,
         catalog_min_confidence: float | None = None,
+        reply_model: str = "laya:reply-quality-multilingual",
+        reply_decide_port: int = 11438,
     ) -> None:
         self.enabled = enabled
         self.ssh_host = ssh_host.strip() or "amvara8"
@@ -504,6 +517,10 @@ class LayaClient:
         self.catalog_decide_port = (
             int(catalog_decide_port) if catalog_decide_port else 11437
         )
+        self.reply_model = (
+            (reply_model or "").strip() or "laya:reply-quality-multilingual"
+        )
+        self.reply_decide_port = int(reply_decide_port) if reply_decide_port else 11438
         self.timeout_s = max(1.0, float(timeout_s))
         self.min_confidence = float(min_confidence)
         self.harm_min_confidence = float(harm_min_confidence)
@@ -670,15 +687,9 @@ class LayaClient:
         draft: str,
         secret_literals: list[str] | None = None,
     ) -> LayaAnswer:
-        user_lang = _guess_lang(user_text)
-        draft_lang = _guess_lang(draft)
-        # Soft lang hints only — never force rewrite on ES/EN mix (tech users).
+        # No language hints — fine-tune judges clarity/structure only.
         state = scrub_laya_state(
-            "Judge this draft Discord reply before send.\n"
-            "Spanish/English mix and English tech terms are acceptable.\n"
-            f"User language hint: {user_lang}\n"
-            f"Draft language hint: {draft_lang}\n"
-            f"User request:\n{user_text}\n\nDraft:\n{draft}",
+            format_reply_quality_state(user_text, draft),
             secret_literals,
         )
         # Low parse floor; apply bars below (prefer send / fail-open).
@@ -687,6 +698,8 @@ class LayaClient:
             questions={"reply_quality": question_reply_quality()},
             allowed_by_qid={"reply_quality": frozenset({"send", "rewrite"})},
             min_conf_by_qid={"reply_quality": 0.01},
+            model=self.reply_model,
+            decide_port=self.reply_decide_port,
         )
         ans = result.get("reply_quality")
         if ans.choice is None:

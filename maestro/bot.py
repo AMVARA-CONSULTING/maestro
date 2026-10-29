@@ -350,6 +350,8 @@ class MaestroBot(discord.Client):
             catalog_model=settings.laya_catalog_model,
             catalog_decide_port=settings.laya_catalog_decide_port,
             catalog_min_confidence=settings.laya_catalog_min_confidence,
+            reply_model=settings.laya_reply_model,
+            reply_decide_port=settings.laya_reply_decide_port,
         )
         self.tree = app_commands.CommandTree(self)
         self._register_commands()

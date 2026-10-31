@@ -1,0 +1,71 @@
+---
+name: howtocmdip
+description: >-
+  Reach CMDIP servers from Maestro (lu-zero) via amvara8 → amvfirewall without
+  the home PC tunnel. Use for CMDIP audit, journal/monitor checks, bridge
+  health, howtocmdip, swoe*, EWOE_LXUX, amvfirewall CMDIP hops. Default is
+  read-only audit; mutations need explicit operator confirmation.
+---
+
+# Skill: howtocmdip (Maestro → CMDIP)
+
+## Canonical paths
+
+| What | Where |
+|------|--------|
+| Pack / secret | `/root/howtocmdip` (`.env` mode 600 — never Discord) |
+| Rules | `/root/howtocmdip/.cursor/rules/cmdip-access.mdc` |
+| Context | `contexts/howtocmdip/CONTEXT.md` |
+| SSH helper | `scripts/cmdip_ssh.sh` |
+| Health | `scripts/cmdip_healthcheck.sh` |
+| Bridge recover | `scripts/cmdip_bridge_recover.sh` |
+| Redmine | `#8421` (parent `#8066`) |
+
+## Access path
+
+```
+lu-zero → ssh amvara8 → amvfirewall (OpenVPN site client) → FortiGate → CMDIP
+```
+
+Do **not** use `ssh home` / PC `lvpn` for this.  
+Do **not** install OpenVPN on lu-zero.  
+Do **not** restart `openvpn-server@server` on amvara8.
+
+## Commands
+
+```bash
+/root/bots/maestro/scripts/cmdip_healthcheck.sh
+/root/bots/maestro/scripts/cmdip_ssh.sh cmdip-cog01 -- hostname
+/root/bots/maestro/scripts/cmdip_ssh.sh --list
+# Only if site client is down AND operator asked:
+/root/bots/maestro/scripts/cmdip_bridge_recover.sh --apply
+```
+
+Password: `source` `/root/howtocmdip/.env` inside the helper only. Never print `password`.
+
+## Fleet posture (reinforced — non-negotiable)
+
+**CMDIP fleet = audit / read-only by default.**
+
+1. Inspect with read-only commands only.
+2. If Luipy asks for a **change** on any CMDIP host:
+   - Restate the exact host + action in Discord.
+   - **Wait for an explicit confirmation** in a later message before mutating.
+   - Ambiguous asks (“fix it”, “limpia”, “pon el filtro”) → ask; do not change.
+3. `in` / root shell does **not** lift the gate: still read-only until confirmed mutation.
+4. Prefer piping via stdin over creating files on CMDIP.
+5. On amvfirewall: temporary helpers OK; delete one-offs when done. Legacy SSH aliases: **comment out**, never delete; note probes on `#8421`.
+
+## Subsystems of interest
+
+- Journal / Discord monitor: `/cluster/cmdip/install/scripts/test-monitor-alert.sh` (see home-PC howtocmdip rules / `#8421` docs).
+- Cognos hosts: `cmdip-cog01`, `cmdip-cog02`, `cmdip-cog-b01`.
+- LB hosts: `cmdip-lb01`, `cmdip-lb02`.
+
+## Procedure
+
+1. Read `/root/howtocmdip/README.md` + this skill.
+2. Run healthcheck if connectivity is unclear.
+3. Use `cmdip_ssh.sh` for remote inspect.
+4. Stop before any write/restart on CMDIP; require confirmation.
+5. Durable trail → Redmine `#8421` (ASD-STE100 Textile collapse) when material.

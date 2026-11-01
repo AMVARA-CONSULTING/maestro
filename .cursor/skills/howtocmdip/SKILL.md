@@ -1,10 +1,10 @@
 ---
 name: howtocmdip
 description: >-
-  Reach CMDIP servers from Maestro (lu-zero) via amvara8 → amvfirewall without
-  the home PC tunnel. Use for CMDIP audit, journal/monitor checks, bridge
-  health, howtocmdip, swoe*, EWOE_LXUX, amvfirewall CMDIP hops. Default is
-  read-only audit; mutations need explicit operator confirmation.
+  Reach CMDIP / Cognos servers from Maestro (lu-zero) via amvara8 → amvfirewall
+  without the home PC tunnel. Trigger on CMDIP, Cognos, howtocmdip (internal id),
+  cmdip-cog*/cmdip-lb*, swoealvpcog01/02, swoeblvpcog01, swoealvplb01/02, or
+  *.dewoe.tbintra.net. Audit-only by default; mutations need explicit confirmation.
 ---
 
 # Skill: howtocmdip (Maestro → CMDIP)

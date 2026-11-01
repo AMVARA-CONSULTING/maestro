@@ -79,7 +79,9 @@ from maestro.laya import (
     looks_like_oneshot_qa,
     looks_like_persist_work,
     LayaClient,
+    _project_text_match_score,
     candidates_for_text,
+    strong_text_project_match,
 )
 from maestro.nl_router import (
     NLInvoke,
@@ -748,6 +750,7 @@ class MaestroBot(discord.Client):
         """Prefer Laya catalog_project; fail-open to text resolve."""
         if self.laya.enabled:
             cands = candidates_for_text(self.catalog, text)
+            text_hit = strong_text_project_match(cands, text)
             ans = await self.laya.catalog_project(
                 text,
                 cands,
@@ -756,6 +759,17 @@ class MaestroBot(discord.Client):
             if ans.ok and ans.choice:
                 choice = ans.choice.strip()
                 if choice.casefold() in {LAYA_UNBOUND, "unbound"}:
+                    if text_hit is not None:
+                        logger.info(
+                            "laya catalog_project unbound → strong text match id=%s",
+                            text_hit.id,
+                        )
+                        if notify is not None:
+                            await notify(
+                                "Laya `none` → alias fuerte: "
+                                f"`{text_hit.id}` (`{text_hit.host}`)"
+                            )
+                        return self._workspace_for_project(text_hit)
                     logger.info("laya catalog_project unbound conf=%.3f", ans.confidence)
                     if notify is not None:
                         await notify(
@@ -765,6 +779,28 @@ class MaestroBot(discord.Client):
                     return self._workspace_for_project(None)
                 project = self.catalog.get(choice)
                 if project is not None:
+                    # Alias/FQDN hits beat a confident but unrelated Laya pick
+                    # (e.g. CMDIP/Cognos → howtocmdip vs sticky maestro).
+                    if text_hit is not None and text_hit.id != project.id:
+                        blob = (text or "").casefold()
+                        laya_s = _project_text_match_score(project, blob)
+                        hit_s = _project_text_match_score(text_hit, blob)
+                        if hit_s >= 100 and laya_s < 50:
+                            logger.info(
+                                "laya catalog_project override id=%s→%s "
+                                "(text_score=%s laya_score=%s conf=%.3f)",
+                                project.id,
+                                text_hit.id,
+                                hit_s,
+                                laya_s,
+                                ans.confidence,
+                            )
+                            if notify is not None:
+                                await notify(
+                                    f"Laya `{project.id}` → alias fuerte "
+                                    f"`{text_hit.id}` (`{text_hit.host}`)"
+                                )
+                            return self._workspace_for_project(text_hit)
                     logger.info(
                         "laya catalog_project id=%s host=%s conf=%.3f",
                         project.id,

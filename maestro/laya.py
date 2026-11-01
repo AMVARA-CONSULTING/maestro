@@ -366,8 +366,21 @@ def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
         summary = (p.summary or "").strip().replace("\n", " ")
         if len(summary) > 40:
             summary = summary[:40]
+        # Alias crumbs help the fine-tune when the operator uses product names
+        # (e.g. CMDIP / Cognos / FQDNs) instead of the internal catalog id.
+        alias_bits = [
+            a.strip()
+            for a in (p.aliases or ())
+            if a and 1 < len(a.strip()) <= 48
+        ][:6]
+        alias_hint = ", ".join(alias_bits)
         host = f"host={p.host}"
-        criteria[p.id] = f"{host} · {summary}" if summary else host
+        body = summary
+        if alias_hint:
+            body = f"{summary} · {alias_hint}" if summary else alias_hint
+        if len(body) > 96:
+            body = body[:96]
+        criteria[p.id] = f"{host} · {body}" if body else host
     return {
         "type": "choice",
         "instructions": (
@@ -375,10 +388,33 @@ def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
             "or none if unbound. Never invent a host or id not listed. "
             "Use none when the ask is fleet-wide, an unknown external repo, "
             "research outside the catalog, or the project is unclear. "
-            "Do not bind a nearby project when unsure."
+            "Do not bind a nearby project when unsure. "
+            "When the user names a product, Cognos/CMDIP host, or alias "
+            "listed in a criterion, prefer that project id over maestro."
         ),
         "criteria": criteria,
     }
+
+
+def strong_text_project_match(
+    candidates: list[ProjectEntry], text: str, *, min_score: int = 100
+) -> ProjectEntry | None:
+    """Return the best alias/id hit in ``text`` when clearly stronger than others."""
+    blob = (text or "").casefold()
+    if not blob or not candidates:
+        return None
+    scored = [
+        (_project_text_match_score(p, blob), p)
+        for p in candidates
+    ]
+    scored = [(s, p) for s, p in scored if s >= min_score]
+    if not scored:
+        return None
+    scored.sort(key=lambda item: (-item[0], item[1].id))
+    best_s, best_p = scored[0]
+    if len(scored) > 1 and scored[1][0] >= best_s:
+        return None
+    return best_p
 
 
 def question_reply_quality() -> dict[str, Any]:

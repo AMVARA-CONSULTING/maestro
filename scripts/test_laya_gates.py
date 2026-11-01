@@ -219,6 +219,26 @@ def test_candidates_prefer_mentioned_domains() -> None:
     print("OK candidates_prefer_mentioned_domains", lead[:5])
 
 
+def test_howtocmdip_aliases_shortlist() -> None:
+    """CMDIP/Cognos/FQDN mentions must resolve and lead shortlist to howtocmdip."""
+    settings = load_settings(ROOT)
+    catalog = load_catalog_index(settings.catalog_dir, settings.local_host)
+    assert catalog.get("howtocmdip") is not None
+    samples = (
+        "Revisa el journal de CMDIP",
+        "Mira Cognos en producción",
+        "ssh a swoealvpcog01.dewoe.tbintra.net",
+        "alerta en swoeblvpcog01",
+        "healthcheck cmdip-lb02",
+    )
+    for text in samples:
+        hit = catalog.resolve_from_text(text)
+        assert hit is not None and hit.id == "howtocmdip", (text, hit)
+        cands = candidates_for_text(catalog, text)
+        assert cands and cands[0].id == "howtocmdip", (text, [c.id for c in cands[:5]])
+    print("OK howtocmdip_aliases_shortlist")
+
+
 def test_session_mode_heuristics() -> None:
     assert looks_like_oneshot_qa("Tell me the version of the km0 digital website")
     assert looks_like_oneshot_qa("qué versión tiene gitlab?")
@@ -236,6 +256,7 @@ def main() -> int:
     test_reply_quality_allows_lang_mix()
     test_session_mode_heuristics()
     test_candidates_prefer_mentioned_domains()
+    test_howtocmdip_aliases_shortlist()
     assert "ca" in question_session_mode()["criteria"]
     assert "ask_human" not in question_session_mode()["criteria"]
     assert "One-shot" in question_session_mode()["criteria"]["ca"]

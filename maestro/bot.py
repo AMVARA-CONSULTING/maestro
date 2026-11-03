@@ -81,6 +81,7 @@ from maestro.laya import (
     LayaClient,
     _project_text_match_score,
     candidates_for_text,
+    redmine_ticket_project_hint,
     strong_text_project_match,
 )
 from maestro.nl_router import (
@@ -529,7 +530,12 @@ class MaestroBot(discord.Client):
         return [target] if target is not None else []
 
     def _resolve_project(self, text: str) -> ProjectEntry | None:
-        return self.catalog.resolve_from_text(text)
+        hit = self.catalog.resolve_from_text(text)
+        if hit is not None:
+            return hit
+        # Fail-open / Laya-off: ticket/#NNNN → redmine when no other project named.
+        cands = candidates_for_text(self.catalog, text)
+        return redmine_ticket_project_hint(cands, text)
 
     def _ca_session_context(
         self,
@@ -781,6 +787,9 @@ class MaestroBot(discord.Client):
         if self.laya.enabled:
             cands = candidates_for_text(self.catalog, text)
             text_hit = strong_text_project_match(cands, text)
+            # Ticket/#NNNN → redmine only when no other catalog project is named.
+            ticket_hit = redmine_ticket_project_hint(cands, text)
+            force_hit = text_hit or ticket_hit
             ans = await self.laya.catalog_project(
                 text,
                 cands,
@@ -789,17 +798,23 @@ class MaestroBot(discord.Client):
             if ans.ok and ans.choice:
                 choice = ans.choice.strip()
                 if choice.casefold() in {LAYA_UNBOUND, "unbound"}:
-                    if text_hit is not None:
+                    if force_hit is not None:
+                        why = (
+                            "alias fuerte"
+                            if text_hit is not None
+                            else "ticket→redmine"
+                        )
                         logger.info(
-                            "laya catalog_project unbound → strong text match id=%s",
-                            text_hit.id,
+                            "laya catalog_project unbound → %s id=%s",
+                            why,
+                            force_hit.id,
                         )
                         if notify is not None:
                             await notify(
-                                "Laya `none` → alias fuerte: "
-                                f"`{text_hit.id}` (`{text_hit.host}`)"
+                                f"Laya `none` → {why}: "
+                                f"`{force_hit.id}` (`{force_hit.host}`)"
                             )
-                        return self._workspace_for_project(text_hit)
+                        return self._workspace_for_project(force_hit)
                     logger.info("laya catalog_project unbound conf=%.3f", ans.confidence)
                     if notify is not None:
                         await notify(
@@ -811,26 +826,38 @@ class MaestroBot(discord.Client):
                 if project is not None:
                     # Alias/FQDN hits beat a confident but unrelated Laya pick
                     # (e.g. CMDIP/Cognos → howtocmdip vs sticky maestro).
-                    if text_hit is not None and text_hit.id != project.id:
+                    # Ticket cites beat unrelated picks when no other project
+                    # was named (e.g. "Ticket 7913" → redmine vs sticky maestro).
+                    if force_hit is not None and force_hit.id != project.id:
                         blob = (text or "").casefold()
                         laya_s = _project_text_match_score(project, blob)
-                        hit_s = _project_text_match_score(text_hit, blob)
-                        if hit_s >= 100 and laya_s < 50:
+                        if text_hit is not None:
+                            hit_s = _project_text_match_score(text_hit, blob)
+                            should_override = hit_s >= 100 and laya_s < 50
+                        else:
+                            # ticket_hit only
+                            should_override = laya_s < 50
+                        if should_override:
                             logger.info(
                                 "laya catalog_project override id=%s→%s "
-                                "(text_score=%s laya_score=%s conf=%.3f)",
+                                "(force=%s laya_score=%s conf=%.3f)",
                                 project.id,
-                                text_hit.id,
-                                hit_s,
+                                force_hit.id,
+                                "alias" if text_hit is not None else "ticket",
                                 laya_s,
                                 ans.confidence,
                             )
                             if notify is not None:
-                                await notify(
-                                    f"Laya `{project.id}` → alias fuerte "
-                                    f"`{text_hit.id}` (`{text_hit.host}`)"
+                                why = (
+                                    "alias fuerte"
+                                    if text_hit is not None
+                                    else "ticket→redmine"
                                 )
-                            return self._workspace_for_project(text_hit)
+                                await notify(
+                                    f"Laya `{project.id}` → {why} "
+                                    f"`{force_hit.id}` (`{force_hit.host}`)"
+                                )
+                            return self._workspace_for_project(force_hit)
                     logger.info(
                         "laya catalog_project id=%s host=%s conf=%.3f",
                         project.id,
@@ -854,6 +881,12 @@ class MaestroBot(discord.Client):
                     ans.choice,
                     ans.confidence,
                 )
+                if force_hit is not None:
+                    logger.info(
+                        "laya catalog_project fail-open → force id=%s",
+                        force_hit.id,
+                    )
+                    return self._workspace_for_project(force_hit)
         return self._resolve_workspace(text)
 
     def _register_commands(self) -> None:

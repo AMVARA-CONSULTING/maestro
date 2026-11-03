@@ -15,7 +15,7 @@ import laya
 
 HOST = "127.0.0.1"
 PORT = 11437
-CKPT = Path("/root/laya-catalog-train/out/catalog-project-multilingual-v4")
+CKPT = Path("/root/laya-catalog-train/out/catalog-project-multilingual-v6")
 MODEL_NAME = "laya:catalog-project-multilingual"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")

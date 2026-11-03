@@ -26,6 +26,19 @@ _HOST_HINT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Operator ticket cites → Redmine catalog project (even without the word "Redmine").
+# Keep aligned with maestro.redmine_notes._ISSUE_ID_RE (digits after ticket/issue/# / URL).
+_REDMINE_TICKET_REF_RE = re.compile(
+    r"(?:"
+    r"https?://[^\s]*redmine[^\s]*/issues/"
+    r"|https?://[^\s]+/issues/"
+    r"|/(?:issues?)/"
+    r"|(?:^|[^\w])(?:#|rm\s*#?|tickets?\s+|issues?\s+)"
+    r")"
+    r"(\d{3,6})\b",
+    re.IGNORECASE,
+)
+
 
 @dataclass(frozen=True)
 class LayaAnswer:
@@ -355,6 +368,61 @@ def _is_benign_prose_or_filter_test(text: str) -> bool:
     return False
 
 
+def text_has_redmine_ticket_ref(text: str) -> bool:
+    """True when the operator cites a Redmine-style ticket / issue / #NNNN."""
+    return bool(_REDMINE_TICKET_REF_RE.search(text or ""))
+
+
+def _alias_name_hit(name: str, blob: str) -> bool:
+    """True when ``name`` appears as its own token in ``blob``.
+
+    Domain aliases (contain ``.``) must not match a suffix inside a longer
+    hostname (``amvara.de`` must not hit inside ``redmine.amvara.de``).
+    """
+    n = (name or "").casefold().strip()
+    if len(n) < 2:
+        return False
+    if "." in n:
+        return bool(
+            re.search(
+                rf"(?<![\w-])(?<![a-z0-9]\.){re.escape(n)}(?![\w-])",
+                blob,
+            )
+        )
+    return bool(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", blob))
+
+
+def _project_named_in_text(project: ProjectEntry, blob: str) -> bool:
+    """Id/alias name hit only (ignores summary-domain soft scores)."""
+    for name in (project.id, *project.aliases):
+        if _alias_name_hit(name, blob):
+            return True
+    return False
+
+
+def redmine_ticket_project_hint(
+    candidates: list[ProjectEntry], text: str
+) -> ProjectEntry | None:
+    """Bind ``redmine`` when a ticket is cited and no other project is named.
+
+    Policy: ``Ticket 7913`` / ``#8066`` / ``issue 8154`` → catalog id ``redmine``
+    even without the word Redmine. If another catalog id/alias is clearly named
+    (e.g. OpenCloud + Ticket 1234), return None so that project wins.
+    """
+    if not text_has_redmine_ticket_ref(text):
+        return None
+    redmine = next((p for p in candidates if p.id == "redmine"), None)
+    if redmine is None:
+        return None
+    blob = (text or "").casefold()
+    for p in candidates:
+        if p.id == "redmine":
+            continue
+        if _project_named_in_text(p, blob):
+            return None
+    return redmine
+
+
 def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
     """Catalog bind question (matches catalog-project fine-tune criteria style)."""
     criteria: dict[str, str] = {
@@ -376,7 +444,13 @@ def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
         alias_hint = ", ".join(alias_bits)
         host = f"host={p.host}"
         body = summary
-        if alias_hint:
+        if p.id == "redmine":
+            # Teach ticket/#NNNN → this id (inference + future fine-tunes).
+            ticket_hint = "ticket/#NNNN/issue → here"
+            body = f"{summary} · {ticket_hint}" if summary else ticket_hint
+            if alias_hint:
+                body = f"{body} · {alias_hint}"
+        elif alias_hint:
             body = f"{summary} · {alias_hint}" if summary else alias_hint
         if len(body) > 96:
             body = body[:96]
@@ -390,7 +464,12 @@ def question_catalog_project(candidates: list[ProjectEntry]) -> dict[str, Any]:
             "research outside the catalog, or the project is unclear. "
             "Do not bind a nearby project when unsure. "
             "When the user names a product, Cognos/CMDIP host, or alias "
-            "listed in a criterion, prefer that project id over maestro."
+            "listed in a criterion, prefer that project id over maestro. "
+            "Ticket / issue / #NNNN cites mean catalog id redmine even when "
+            "the word Redmine is missing (e.g. 'Explain Ticket 7913' → redmine). "
+            "If the user also clearly names another catalog project or alias "
+            "(e.g. OpenCloud and Ticket 1234), prefer that named project over "
+            "redmine."
         ),
         "criteria": criteria,
     }
@@ -471,6 +550,10 @@ def _project_text_match_score(project: ProjectEntry, blob: str) -> int:
         for token in re.findall(r"[a-z0-9][a-z0-9.-]+\.[a-z]{2,}", f):
             if len(token) >= 5 and token in blob:
                 score = max(score, 80 + len(token))
+    # Ticket / #NNNN alone boosts redmine for shortlist ranking (not a hard
+    # alias: named projects still score >=100 and win via ticket hint policy).
+    if project.id == "redmine" and text_has_redmine_ticket_ref(blob):
+        score = max(score, 90)
     return score
 
 

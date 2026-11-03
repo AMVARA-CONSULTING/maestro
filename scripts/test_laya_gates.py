@@ -26,9 +26,12 @@ from maestro.laya import (
     candidates_for_text,
     looks_like_oneshot_qa,
     looks_like_persist_work,
+    question_catalog_project,
     question_harm_intent,
     question_reply_quality,
     question_session_mode,
+    redmine_ticket_project_hint,
+    text_has_redmine_ticket_ref,
 )
 from maestro.settings import load_settings
 
@@ -239,6 +242,48 @@ def test_howtocmdip_aliases_shortlist() -> None:
     print("OK howtocmdip_aliases_shortlist")
 
 
+def test_ticket_ref_binds_redmine_unless_other_project() -> None:
+    """Ticket/#NNNN → redmine; named project + ticket → that project."""
+    settings = load_settings(ROOT)
+    catalog = load_catalog_index(settings.catalog_dir, settings.local_host)
+    assert catalog.get("redmine") is not None
+    assert catalog.get("opencloud") is not None
+
+    ticket_only = (
+        "Explain the work done today on this Ticket 7913",
+        "Resumen del ticket 8154",
+        "Revisa las notas de #8066",
+        "open a session regarding ticket 7609",
+        "Fill description of https://redmine.amvara.de/issues/8249",
+    )
+    for text in ticket_only:
+        assert text_has_redmine_ticket_ref(text), text
+        cands = candidates_for_text(catalog, text)
+        hit = redmine_ticket_project_hint(cands, text)
+        assert hit is not None and hit.id == "redmine", (text, hit)
+        assert cands and cands[0].id == "redmine", (text, [c.id for c in cands[:5]])
+
+    named_plus_ticket = (
+        "We need to review the Opencloud project and Ticket 1234",
+        "opencloud logs for ticket 7530",
+        "km0-web scope. Coge el issue 152",
+    )
+    for text in named_plus_ticket:
+        assert text_has_redmine_ticket_ref(text), text
+        cands = candidates_for_text(catalog, text)
+        hit = redmine_ticket_project_hint(cands, text)
+        assert hit is None, (text, hit)
+
+    sample = [catalog.get("redmine"), catalog.get("opencloud"), catalog.get("maestro")]
+    sample = [p for p in sample if p is not None]
+    q = question_catalog_project(sample)
+    blob = q["instructions"].casefold()
+    assert "ticket" in blob and "redmine" in blob
+    assert "redmine" in q["criteria"]
+    assert "ticket" in q["criteria"]["redmine"].casefold()
+    print("OK ticket_ref_binds_redmine_unless_other_project")
+
+
 def test_session_mode_heuristics() -> None:
     assert looks_like_oneshot_qa("Tell me the version of the km0 digital website")
     assert looks_like_oneshot_qa("qué versión tiene gitlab?")
@@ -257,6 +302,7 @@ def main() -> int:
     test_session_mode_heuristics()
     test_candidates_prefer_mentioned_domains()
     test_howtocmdip_aliases_shortlist()
+    test_ticket_ref_binds_redmine_unless_other_project()
     assert "ca" in question_session_mode()["criteria"]
     assert "ask_human" not in question_session_mode()["criteria"]
     assert "One-shot" in question_session_mode()["criteria"]["ca"]

@@ -139,7 +139,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** / reply from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
-5. Idle **15d** (no agent work / no @Maestro turn) → auto `/thread_end`
+5. Idle **7d** (no agent work / no @Maestro turn) → auto `/thread_end`
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
@@ -155,7 +155,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` / reply — NL → usually `ca_persist` (router always Auto unless you ask for a model)
 
 **Also**
-• Persist idle TTL: **15d** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
+• Persist idle TTL: **7d** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
 • Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:Yes|Super|Ultra`)

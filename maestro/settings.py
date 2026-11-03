@@ -67,7 +67,7 @@ class Settings:
     redmine_api_key: str = ""
     redmine_default_issue_id: int | None = None
     #: Idle days before persist threads auto-/thread_end. 0 disables.
-    thread_idle_ttl_days: int = 15
+    thread_idle_ttl_days: int = 7
     #: Laya (amvara8 ollaya) decide gates.
     laya_enabled: bool = True
     laya_ssh_host: str = "amvara8"
@@ -421,7 +421,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         int(raw_rm_default) if raw_rm_default.isdigit() else MAESTRO_LOST_FOUND_ISSUE_ID
     )
 
-    # Operator default: 15 days idle → auto /thread_end. 0 disables.
+    # Operator default: 7 days idle → auto /thread_end. 0 disables.
     env_ttl = (os.environ.get("MAESTRO_THREAD_IDLE_TTL_DAYS") or "").strip()
     cfg_ttl = (
         discord_cfg.get("thread_idle_ttl_days")
@@ -429,12 +429,12 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         else None
     )
     raw_ttl = env_ttl if env_ttl else cfg_ttl
-    thread_idle_ttl_days = 15
+    thread_idle_ttl_days = 7
     if raw_ttl is not None and str(raw_ttl).strip() != "":
         try:
             thread_idle_ttl_days = int(raw_ttl)
         except (TypeError, ValueError):
-            thread_idle_ttl_days = 15
+            thread_idle_ttl_days = 7
     if thread_idle_ttl_days < 0:
         thread_idle_ttl_days = 0
 

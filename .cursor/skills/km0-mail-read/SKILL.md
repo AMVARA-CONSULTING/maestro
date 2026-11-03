@@ -1,0 +1,85 @@
+---
+name: km0-mail-read
+description: >-
+  On-demand read of Luipy KM0 mail (luipy@ldeluipy.es), including alias traffic
+  for support@ / forwarded@ / info@. Use when Luipy asks to summarize, list,
+  search, or fetch mail — never for push/trigger on arrival.
+---
+
+# KM0 mail read (on-demand)
+
+Not an MCP server. **Maestro skill + helper CLI** over `doveadm` on **amvara10**.
+
+| Layer | Role |
+|-------|------|
+| Skill | When/how agents read mail safely |
+| `scripts/km0_mail_read.py` | list / last / search / get / attach |
+| SSH `amvara10` + km0-mail dovecot | Source of truth |
+
+## When to use
+
+- Luipy asks to **read**, **summarize**, **list**, **search**, or **fetch** mail for `luipy@ldeluipy.es`.
+- Mentions **support@**, **forwarded@**, **info@**, Gmail CAF forwards, or “último mail / últimos N / busca…”.
+
+Do **not** poll, watch the inbox, or fire on new mail. No notifications. On-demand only.
+
+## Mailbox model
+
+- Real mailbox: **`luipy@ldeluipy.es`** (default).
+- Aliases `support@` / `forwarded@` / `info@` → same INBOX (Postfix virtual alias).
+- Filter with `--box support|forwarded|info|all`.
+- `forwarded` matches `To: forwarded@…` **or** Gmail CAF marker `caf_=forwarded=ldeluipy.es` (CAF often keeps `To: yoelberjaga@gmail.com`).
+- Other KM0 users: only if listed in `.env` `KM0_MAIL_READ_USERS` (comma-separated). Default allowlist = `luipy@ldeluipy.es`.
+
+## Credentials
+
+No mailbox password. Access is **host SSH** (`ssh amvara10`) + `docker compose exec dovecot doveadm` under `/opt/km0-mail`. Never invent IMAP passwords for Discord.
+
+Optional `.env`:
+
+| Key | Role |
+|-----|------|
+| `KM0_MAIL_READ_USERS` | Extra allowlisted mailboxes |
+| `KM0_MAIL_SSH` | SSH alias (default `amvara10`) |
+| `KM0_MAIL_DIR` | Compose dir (default `/opt/km0-mail`) |
+
+## CLI
+
+```bash
+python3 /root/bots/maestro/scripts/km0_mail_read.py mailboxes
+python3 /root/bots/maestro/scripts/km0_mail_read.py list -n 10 --box all
+python3 /root/bots/maestro/scripts/km0_mail_read.py list -n 5 --box support
+python3 /root/bots/maestro/scripts/km0_mail_read.py last --box forwarded
+python3 /root/bots/maestro/scripts/km0_mail_read.py search "polski" -n 20 --box all
+python3 /root/bots/maestro/scripts/km0_mail_read.py get 19
+python3 /root/bots/maestro/scripts/km0_mail_read.py get 19 --no-mark-seen
+python3 /root/bots/maestro/scripts/km0_mail_read.py attach 19 \
+  --outdir /root/bots/maestro/data/outbound/<thread_id>
+```
+
+Put `--box` / `--user` / `--json` **after** the subcommand (shared parent flags).
+
+### Commands
+
+| Cmd | Behaviour |
+|-----|-----------|
+| `list -n N` | Newest N headers + snippet |
+| `last` | Full newest message; **marks Seen** by default |
+| `search Q` | `doveadm TEXT` search (headers+body) |
+| `get UID` | Full body; **marks Seen** by default (`--no-mark-seen` to skip) |
+| `attach UID` | Save attachments to `--outdir` |
+| `mailboxes` | Show allowlist + boxes |
+
+`--json` available on list/search/get/last for machine-readable output.
+
+## Discord / safety
+
+- Summarize in chat; long bodies → outbound `.txt`/`.md` under the thread outbound dir.
+- Attachments → outbound only (allowed types). Never paste secrets, tokens, or full `.eml` dumps with credentials into Discord.
+- Do **not** delete mail or move folders unless Luipy explicitly asks (CLI has no delete).
+- Prefer Spanish/English reply matching the operator; do not put operator chat into Redmine.
+
+## Related
+
+- Stack ops / provisioning: catalog `km0-mail` on amvara10 (`/opt/km0-mail`), hub `#7605`.
+- This skill is **Maestro product** (read helper); mid-session durable notes → `#8066`.

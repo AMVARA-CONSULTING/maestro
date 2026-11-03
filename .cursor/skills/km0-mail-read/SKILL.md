@@ -1,14 +1,15 @@
 ---
 name: km0-mail-read
 description: >-
-  On-demand read of Luipy KM0 mail (luipy@ldeluipy.es), including alias traffic
-  for support@ / forwarded@ / info@. Use when Luipy asks to summarize, list,
-  search, or fetch mail — never for push/trigger on arrival.
+  MMS (Maestro Mail System): on-demand read of Luipy KM0 mail
+  (luipy@ldeluipy.es), including alias traffic for support@ / forwarded@ /
+  info@. Use when Luipy says MMS / Maestro Mail System, or asks to summarize,
+  list, search, or fetch mail — never for push/trigger on arrival.
 ---
 
-# KM0 mail read (on-demand)
+# MMS — Maestro Mail System (on-demand)
 
-Not an MCP server. **Maestro skill + helper CLI** over `doveadm` on **amvara10**.
+Catalog id: **`mms`**. Not an MCP server. **Maestro skill + helper CLI** over `doveadm` on **amvara10**.
 
 | Layer | Role |
 |-------|------|

@@ -7,8 +7,8 @@ import argparse
 import json
 from pathlib import Path
 
-DEFAULT_JSON = Path("/root/bots/maestro/data/helio-outreach/agenda.json")
-DEFAULT_MD = Path("/root/bots/maestro/data/helio-outreach/agenda.md")
+DEFAULT_JSON = Path("/root/bots/maestro/data/octopus/agenda.json")
+DEFAULT_MD = Path("/root/bots/maestro/data/octopus/agenda.md")
 
 
 def _cell(value: object, width: int) -> str:

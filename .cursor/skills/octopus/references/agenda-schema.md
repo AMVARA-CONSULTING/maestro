@@ -2,15 +2,15 @@
 
 Single editable file:
 
-`/root/bots/maestro/data/helio-outreach/agenda.json`
+`/root/bots/maestro/data/octopus/agenda.json`
 
 Generated view (do not edit by hand):
 
-`/root/bots/maestro/data/helio-outreach/agenda.md`
+`/root/bots/maestro/data/octopus/agenda.md`
 
 Append-only trail:
 
-`/root/bots/maestro/data/helio-outreach/history.jsonl`
+`/root/bots/maestro/data/octopus/history.jsonl`
 
 ## Root object
 

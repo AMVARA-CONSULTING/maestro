@@ -1,27 +1,33 @@
 ---
-name: helio-outreach
+name: octopus
 description: >-
-  Opt-in Helio-3 The Lab outreach desk: contacts, bundles, press/creator
-  pitches, and a persistent agenda across sessions. Use ONLY when Luipy
-  explicitly activates it (e.g. "Activa helio-outreach", "helio-outreach",
+  Opt-in Octopus Skill: Helio-3 The Lab outreach desk for Mad Octopus matches,
+  contacts, bundles, press/creator pitches, and a persistent agenda. Use ONLY
+  when Luipy explicitly activates it (e.g. "Activa Octopus Skill", "octopus",
   "agenda Helio-3"). Do NOT load for normal Helio web/game coding, fleet ops,
-  Redmine, Discord runtime, or unrelated marketing.
+  Redmine, Discord runtime, or unrelated marketing. Legacy alias: helio-outreach.
 disable-model-invocation: true
 ---
 
-# helio-outreach (Maestro opt-in)
+# Octopus Skill (Maestro opt-in)
 
-Persistent **outreach desk** for **Helio-3 The Lab**: developer collaborations,
-bundles, press/creator pitches, and a durable contact agenda.
+Persistent **outreach desk** for **Helio-3 The Lab**: Mad Octopus matches,
+developer collaborations, bundles, press/creator pitches, and a durable
+contact agenda.
+
+Skill id: **`octopus`**. Display name: **Octopus Skill**.
 
 Same gate as Impeccable / Humanizer / code-task: load **only** when Luipy
 names this skill or clearly activates it.
 
 ## Activation
 
-**On:** phrases like `Activa helio-outreach`, `helio-outreach`,
+**On:** phrases like `Activa Octopus Skill`, `octopus`, `Octopus Skill`,
 `agenda Helio-3`, `outreach Helio-3`, or an explicit ask to manage Helio
 contacts / bundles / press mails under this desk.
+
+**Legacy alias:** `helio-outreach` / `Activa helio-outreach` still activate
+this same skill (folder was renamed).
 
 **Off by default.** `disable-model-invocation: true` blocks automatic
 skill loading. The prompt gate in `prompts/ca-lu-zero.md` also requires a
@@ -38,14 +44,16 @@ No cron, no background mail, no scheduled checks unless Luipy asks for them.
 
 | Layer | Path | Role |
 |-------|------|------|
-| Skill | `.cursor/skills/helio-outreach/SKILL.md` | Activation + workflow |
-| References | `.cursor/skills/helio-outreach/references/` | Stable criteria + models |
-| Agenda (JSON) | `/root/bots/maestro/data/helio-outreach/agenda.json` | **Only** editable register |
-| Agenda view | `/root/bots/maestro/data/helio-outreach/agenda.md` | Generated view (never edit by hand) |
-| History log | `/root/bots/maestro/data/helio-outreach/history.jsonl` | Append-only change trail |
+| Skill | `.cursor/skills/octopus/SKILL.md` | Activation + workflow |
+| References | `.cursor/skills/octopus/references/` | Stable criteria + models |
+| Agenda (JSON) | `/root/bots/maestro/data/octopus/agenda.json` | **Only** editable register |
+| Agenda view | `/root/bots/maestro/data/octopus/agenda.md` | Generated view (never edit by hand) |
+| History log | `/root/bots/maestro/data/octopus/history.jsonl` | Append-only change trail |
 
 `data/` is gitignored. Contacts stay on the Maestro host, **not** in the
 public web/press-kit tree and **not** in git.
+
+Former path `data/helio-outreach/` was renamed to `data/octopus/` (same files).
 
 Related catalog (do not confuse): `helio3` (web), `helio-3-the-lab` (game).
 This skill owns outreach data; those packs own code/web.
@@ -136,7 +144,7 @@ When Luipy says Helio-3 is published (or asks “quién retomar al lanzar”):
 
 | Ask | Action |
 |-----|--------|
-| Activa helio-outreach | Load skill + read agenda |
+| Activa Octopus Skill | Load skill + read agenda |
 | ¿Cómo va la agenda? | Summary table from JSON |
 | Prepara mail a X | Draft only; update if saved as draft |
 | Registré respuesta de X: … | Patch inbound + status |

@@ -55,8 +55,22 @@ public web/press-kit tree and **not** in git.
 
 Former path `data/helio-outreach/` was renamed to `data/octopus/` (same files).
 
-Related catalog (do not confuse): `helio3` (web), `helio-3-the-lab` (game).
-This skill owns outreach data; those packs own code/web.
+Related catalog (do not confuse): `helio3` (web), `helio-3-the-lab` (game),
+`mms` (mail transport). This skill owns outreach data; those packs own
+code/web/mail plumbing.
+
+## Tandem with MMS
+
+| Step | Who | Rule |
+|------|-----|------|
+| Read inbound collab mail | **MMS** | `km0_mail_read.py` (often `--box forwarded`) |
+| Draft reply | **Octopus** | Deliver in **Discord only** (outbound `.txt` if long) |
+| Edit | Luipy | Discord |
+| Send | **MMS** | Only on explicit “envía / send this” + final body + To: |
+| Agenda | **Octopus** | `borrador_preparado` → `contactado` after confirmed send |
+
+**Never** create or save drafts in Roundcube / IMAP Drafts / Sent as staging.
+“Prepara un mail” always means a Discord draft. Draft ≠ send. No auto-mail.
 
 ## Behaviour with Luipy
 
@@ -71,7 +85,7 @@ This skill owns outreach data; those packs own code/web.
 - Advance autonomously on lookups, drafts, and authorized internal updates.
   Ask only when missing data would change the action.
 - “Prepara un mail” ≠ send. Send only on explicit Luipy request with a
-  resolved recipient and authorized scope.
+  resolved recipient and authorized scope (via **MMS**).
 - Never accept discounts, dates, exclusivity, or commercial commitments for Luipy.
 - Never unlock Steamworks, install extensions, or connect external services
   without authorization.
@@ -80,12 +94,13 @@ This skill owns outreach data; those packs own code/web.
 ## Session flow
 
 1. Read `references/helio3-context.md` + `agenda.json` (and relevant history).
-2. Identify the ask and existing commitments.
-3. Prepare reply, draft, or update.
-4. Record only what actually happened.
-5. Show a short result and next step when one exists.
-6. Regenerate `agenda.md` from JSON after any write
-   (`python3 …/scripts/agenda_view.py`).
+2. If the ask involves inbox mail, use **MMS** to fetch/summarize (do not invent).
+3. Identify the ask and existing commitments.
+4. Prepare reply or update. **Post drafts in Discord** (never the mail account).
+5. Record only what actually happened.
+6. Show a short result and next step when one exists.
+7. Regenerate `agenda.md` from JSON after any write
+   (`python3 /root/bots/maestro/.cursor/skills/octopus/scripts/agenda_view.py`).
 
 ### Agenda summary (“¿cómo va la agenda?”)
 
@@ -127,6 +142,7 @@ When Luipy says Helio-3 is published (or asks “quién retomar al lanzar”):
 ## Hard no
 
 - Auto-send mail, spam, or repeated chase of non-responders
+- Staging drafts inside the mail account (Roundcube/IMAP Drafts/Sent)
 - Mass mail without real personalization
 - Keys, Steamworks, unpaid external services without ask
 - Editing `agenda.md` by hand (regenerate it)
@@ -146,7 +162,9 @@ When Luipy says Helio-3 is published (or asks “quién retomar al lanzar”):
 |-----|--------|
 | Activa Octopus Skill | Load skill + read agenda |
 | ¿Cómo va la agenda? | Summary table from JSON |
-| Prepara mail a X | Draft only; update if saved as draft |
+| Prepara mail a X | Discord draft only; agenda `borrador_preparado` |
+| Envía este mail a … | Hand off final text to **MMS** send (explicit) |
+| Lee el último mail / MMS | Use MMS, then Octopus for outreach draft if asked |
 | Registré respuesta de X: … | Patch inbound + status |
 | Helio-3 ya está publicado | List launch follow-ups; no auto-send |
 | Añade contacto … | Insert with dedupe |

@@ -26,11 +26,13 @@ Windows and Linux.
 
 ## Status rules (do not fossilize)
 
-Initial snapshot used when the skill was created (operator-confirmed then):
+Volatile snapshot (refresh when Luipy confirms):
 
 - Game not yet published; no confirmed release date.
 - Luipy intends to ship soon, but **never promise dates**.
-- Steam demo in preparation; do **not** claim the demo is live without checking.
+- **Demo exists** (operator-confirmed 2026-11-03 for outreach wording). Still
+  verify Steam demo storefront status before claiming a public demo URL/live
+  listing if the contact needs a store link.
 - Update release, platforms, price, demo, and press-kit facts when confirmed.
 
 Catalog siblings (code/web, not this agenda):

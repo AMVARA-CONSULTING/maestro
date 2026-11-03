@@ -3,6 +3,10 @@
 Templates for structure. Fill only with recorded facts. Adapt per contact.
 Never treat a draft as sent until Luipy confirms.
 
+**Delivery:** post drafts in **Discord** (or thread outbound `.txt`). Never
+create Roundcube/IMAP Drafts as staging. Send only via **MMS** after Luipy
+returns an edited final and explicitly asks to send.
+
 ## Developer — first contact (like / match / interest)
 
 Subject ideas (pick one concrete):

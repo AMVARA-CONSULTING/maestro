@@ -21,8 +21,22 @@ Catalog id: **`mms`**. Not an MCP server. **Maestro skill + helper CLI** over `d
 
 - Luipy asks to **read**, **summarize**, **list**, **search**, or **fetch** mail for `luipy@ldeluipy.es`.
 - Mentions **support@**, **forwarded@**, **info@**, Gmail CAF forwards, or “último mail / últimos N / busca…”.
+- Luipy explicitly asks to **send** a final outbound from `luipy@ldeluipy.es`
+  (usually after an **Octopus** Discord draft + edits).
 
 Do **not** poll, watch the inbox, or fire on new mail. No notifications. On-demand only.
+
+## Tandem with Octopus
+
+Outreach drafts are owned by catalog **`octopus`**. MMS only transports mail.
+
+1. MMS reads inbound → summarize in Discord.
+2. Octopus drafts in **Discord** (never Roundcube Drafts).
+3. Luipy edits in Discord.
+4. MMS sends **only** on explicit “envía / send this” with final To + body.
+
+If send is not wired in the CLI yet, say so; do not stage the draft in the
+mailbox.
 
 ## Mailbox model
 
@@ -78,6 +92,7 @@ Put `--box` / `--user` / `--json` **after** the subcommand (shared parent flags)
 - Summarize in chat; long bodies → outbound `.txt`/`.md` under the thread outbound dir.
 - Attachments → outbound only (allowed types). Never paste secrets, tokens, or full `.eml` dumps with credentials into Discord.
 - Do **not** delete mail or move folders unless Luipy explicitly asks (CLI has no delete).
+- Do **not** save outreach drafts into the mail account. Discord first, always.
 - Prefer Spanish/English reply matching the operator; do not put operator chat into Redmine.
 
 ## Related

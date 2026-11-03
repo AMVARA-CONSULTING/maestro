@@ -94,7 +94,14 @@ On `/thread_end`, MaestroBot posts **one** close note. Hierarchy:
 
 Never fan-out to every `#issue` that appeared in the chat or in agent tables.
 
-**Skip:** `/thread_end clean:True` closes the Discord thread (summary + delete) **without** posting a Redmine close note.
+**Skip / quiet close** (`/thread_end clean`):
+
+| Mode | Discord home | LLM summary | Redmine close note |
+|------|--------------|-------------|--------------------|
+| **No** (default) | yes | yes | yes |
+| **Yes** (legacy `True`) | yes | yes | no |
+| **Super** | yes (reference only) | no | no |
+| **Ultra** | no | no | no |
 
 Known hubs:
 
@@ -120,7 +127,7 @@ Human wiki habit is frequent progress notes. **That does not apply to Maestro.**
 2. **Mid-session:** only if Luipy asks, or there is a durable partial result that must land in Redmine now.
 3. **Do not** post empty status journals (“still looking”, “WIP”, “checking X”) with no useful result.
 4. Project-level documentation trail → catalog hub (still one note, not a diary).
-5. On `/thread_end`, runtime posts the automatic close note unless `clean:True` (agents do not duplicate unless Luipy asks).
+5. On `/thread_end`, runtime posts the automatic close note unless `clean` is **Yes** / **Super** / **Ultra** (agents do not duplicate unless Luipy asks).
 6. **Never** fan-out: one target ticket / hub; never the same note on every cited `#issue`.
 
 Do not spam. One clear note beats many fragments.

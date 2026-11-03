@@ -137,7 +137,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 1. `/list_projects` — hosts & projects
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** / reply from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
-4. `/thread_end` — summary → parent channel, then thread deleted (`clean` skips Redmine)
+4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
 5. Idle **15d** (no agent work / no @Maestro turn) → auto `/thread_end`
 
 **Commands**
@@ -149,7 +149,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
 • `/debate` `[focus]` — **inside** persist thread: ephemeral peer (`gpt-5.6-sol`) debates the latest Maestro plan (queue if busy; TTL 3)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
-• `/thread_end` `[clean]` — **inside** thread: close session (`clean` = no Redmine close note)
+• `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
 • `@Maestro` / reply — NL → usually `ca_persist` (router always Auto unless you ask for a model)
 
@@ -157,7 +157,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • Persist idle TTL: **15d** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
-• Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:True`)
+• Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:Yes|Super|Ultra`)
 • **No secrets** on Discord · never wipe end-user data without scoped OK from Luipy
 """
 
@@ -165,6 +165,36 @@ _DENY = "Maestro only responds to **allowlisted** operators."
 _DENY_RESTART = "`/restart_maestro` is **Luipy only**."
 _CA_PROMPT = "ca-lu-zero.md"
 _DISCORD_MSG_MAX = 2000
+
+# `/thread_end clean` modes (Discord Choice values).
+_THREAD_END_CLEAN_NO = "no"
+_THREAD_END_CLEAN_YES = "yes"
+_THREAD_END_CLEAN_SUPER = "super"
+_THREAD_END_CLEAN_ULTRA = "ultra"
+
+
+def normalize_thread_end_clean(value: object | None) -> str:
+    """Map slash / legacy clean values to no|yes|super|ultra.
+
+    Legacy bool ``True`` ≡ Yes (skip Redmine, keep LLM Discord summary).
+    """
+    if value is None or value is False:
+        return _THREAD_END_CLEAN_NO
+    if value is True:
+        return _THREAD_END_CLEAN_YES
+    if isinstance(value, app_commands.Choice):
+        value = value.value
+    raw = str(value).strip().casefold()
+    if raw in {"", "no", "false", "0", "none", "off"}:
+        return _THREAD_END_CLEAN_NO
+    if raw in {"yes", "true", "1", "on"}:
+        return _THREAD_END_CLEAN_YES
+    if raw == _THREAD_END_CLEAN_SUPER:
+        return _THREAD_END_CLEAN_SUPER
+    if raw == _THREAD_END_CLEAN_ULTRA:
+        return _THREAD_END_CLEAN_ULTRA
+    return _THREAD_END_CLEAN_NO
+
 _NL_STATUS_ROUTING = "Routing your message…"
 _LAYA_STATUS_CONSULT = "Maestro consultando a Laya…"
 _LAYA_HARM_BLOCK = (
@@ -949,11 +979,22 @@ class MaestroBot(discord.Client):
             description="Destroy this Maestro persist thread (use inside the thread)",
         )
         @app_commands.describe(
-            clean="If true, close without posting a Redmine close note",
+            clean=(
+                "No=full close · Yes=no Redmine · Super=no Redmine+no LLM "
+                "(reference only) · Ultra=silent delete"
+            ),
+        )
+        @app_commands.choices(
+            clean=[
+                app_commands.Choice(name="No", value=_THREAD_END_CLEAN_NO),
+                app_commands.Choice(name="Yes", value=_THREAD_END_CLEAN_YES),
+                app_commands.Choice(name="Super", value=_THREAD_END_CLEAN_SUPER),
+                app_commands.Choice(name="Ultra", value=_THREAD_END_CLEAN_ULTRA),
+            ]
         )
         async def thread_end_cmd(
             interaction: discord.Interaction,
-            clean: bool = False,
+            clean: app_commands.Choice[str] | None = None,
         ) -> None:
             await bot._run_thread_end(interaction, clean=clean)
 
@@ -2597,6 +2638,29 @@ class MaestroBot(discord.Client):
             logger.warning("thread transcript fetch failed: %s", e)
         return "\n".join(lines[-40:])
 
+    def _reference_close_summary(
+        self,
+        rec: SessionRecord,
+        *,
+        note: str | None = None,
+    ) -> str:
+        """Compact close card without an LLM call (Super / LLM fallback)."""
+        close_resolved = resolve_cursor_model(rec.cursor_model or CURSOR_MODEL_AUTO)
+        stamp = cursor_session_stamp(rec.cursor_chat_id) or "n/a"
+        bits = [
+            f"Project `{rec.project_id}` on `{rec.host}`.",
+            f"Thread: {rec.thread_name or rec.thread_id}.",
+            f"Model: `{rec.cursor_model or CURSOR_MODEL_AUTO}` "
+            f"({close_resolved.backend}).",
+            f"Cursor stamp: `{stamp}`.",
+        ]
+        last = self._last_thread_text.get(rec.thread_id, "")
+        if last.strip():
+            bits.append(f"Last operator turn: {last.strip()[:400]}")
+        if note:
+            bits.append(note)
+        return "\n".join(f"- {b}" for b in bits)
+
     async def _summarize_persist_session(
         self,
         rec: SessionRecord,
@@ -2661,20 +2725,12 @@ class MaestroBot(discord.Client):
                 rec.thread_id,
                 close_resolved.backend,
             )
-        # Fallback without LLM (script)
-        bits = [
-            f"Project `{rec.project_id}` on `{rec.host}`.",
-            f"Thread: {rec.thread_name or rec.thread_id}.",
-            f"Model: `{rec.cursor_model or CURSOR_MODEL_AUTO}` "
-            f"({close_resolved.backend}).",
-        ]
-        if transcript:
-            bits.append(
-                "Could not LLM-summarize; see thread history before deletion."
-            )
-        else:
-            bits.append("No transcript collected before delete.")
-        return "\n".join(f"- {b}" for b in bits)
+        note = (
+            "Could not LLM-summarize; see thread history before deletion."
+            if transcript
+            else "No transcript collected before delete."
+        )
+        return self._reference_close_summary(rec, note=note)
     async def _post_close_summary(
         self,
         rec: SessionRecord,
@@ -2750,6 +2806,7 @@ class MaestroBot(discord.Client):
         notify_channel: discord.abc.Messageable | None = None,
         summarize: bool = True,
         post_redmine: bool = True,
+        use_llm: bool = True,
         close_label: str = "Session closed",
     ) -> None:
         self._cancel_thread_ttl(thread_id)
@@ -2764,7 +2821,10 @@ class MaestroBot(discord.Client):
 
         if summarize and rec is not None and rec.status == "active":
             try:
-                summary = await self._summarize_persist_session(rec, thread)
+                if use_llm:
+                    summary = await self._summarize_persist_session(rec, thread)
+                else:
+                    summary = self._reference_close_summary(rec)
                 _, discord_summary = split_close_summary(summary)
                 rm_note = ""
                 if post_redmine:
@@ -2888,7 +2948,7 @@ class MaestroBot(discord.Client):
         self,
         interaction: discord.Interaction,
         *,
-        clean: bool = False,
+        clean: object | None = None,
     ) -> None:
         if not self._is_allowed(interaction.user.id):
             await interaction.response.send_message(_DENY, ephemeral=True)
@@ -2907,7 +2967,15 @@ class MaestroBot(discord.Client):
                 ephemeral=True,
             )
             return
-        if clean:
+        mode = normalize_thread_end_clean(clean)
+        if mode == _THREAD_END_CLEAN_ULTRA:
+            ack = "Ending session · silent close · deleting thread…"
+        elif mode == _THREAD_END_CLEAN_SUPER:
+            ack = (
+                "Ending session · reference note to parent channel · "
+                "no LLM · no Redmine · deleting thread…"
+            )
+        elif mode == _THREAD_END_CLEAN_YES:
             ack = (
                 "Ending session · summarizing to parent channel · "
                 "no Redmine close note · deleting thread…"
@@ -2918,7 +2986,11 @@ class MaestroBot(discord.Client):
             )
         await interaction.response.send_message(ack)
         await self.end_persist_thread(
-            ch.id, notify_channel=None, post_redmine=not clean
+            ch.id,
+            notify_channel=None,
+            summarize=mode != _THREAD_END_CLEAN_ULTRA,
+            post_redmine=mode == _THREAD_END_CLEAN_NO,
+            use_llm=mode in {_THREAD_END_CLEAN_NO, _THREAD_END_CLEAN_YES},
         )
 
     async def on_message(self, message: discord.Message) -> None:

@@ -14,6 +14,8 @@ First-mail checklist:
 5. Stay flexible if dates do not align.
 6. Offer email or Discord `luipy56` when useful.
 7. Sign only as Luipy.
+8. Link Steam/web with normal URLs — **never** write “Steam AppID …” in the body
+   (keeps the AppID in `helio3-context.md` for agents only).
 
 Rules:
 

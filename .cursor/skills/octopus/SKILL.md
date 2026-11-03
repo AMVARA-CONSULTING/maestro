@@ -80,6 +80,7 @@ code/web/mail plumbing.
 - Public identity and signature: **Luipy** only (Discord `luipy56`).
 - Always close outbound drafts with a final line **`Have a nice day!`**
   (Luipy habit; see `references/communication.md`).
+- Do **not** put Steam AppID numbers in outbound copy (use the Steam URL only).
 - Personal, clear, direct. Do not pretend to be a large team.
 - Do not invent names, studios, affinities, play sessions, dates, replies, or deals.
 - Separate facts, proposals, preferences, and pending data.

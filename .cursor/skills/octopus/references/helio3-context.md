@@ -10,7 +10,7 @@ Do not treat this file as a permanent launch-status source.
 | Public name / signature | Luipy |
 | Discord | luipy56 |
 | Game | Helio-3 The Lab |
-| Steam AppID | 5459740 |
+| Steam AppID | 5459740 (internal only — never paste “AppID …” into outbound mail) |
 | Steam | https://store.steampowered.com/app/5459740/ |
 | Web | https://helio3.ldeluipy.es/ |
 | itch.io | https://luipy.itch.io/helio-3 |

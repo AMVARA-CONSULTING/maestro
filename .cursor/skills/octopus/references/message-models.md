@@ -19,7 +19,7 @@ Body pattern:
 ```
 Hi <name or team>,
 
-I'm Luipy, developer of Helio-3 The Lab (Steam AppID 5459740).
+I'm Luipy, developer of Helio-3 The Lab.
 Thanks for the <like | match | interest> on <origin>.
 
 Helio-3 is not published yet and I do not have a confirmed release date.

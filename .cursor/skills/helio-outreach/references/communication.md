@@ -1,0 +1,46 @@
+# Communication criteria
+
+## Developers (bundles / collabs)
+
+A developer contact is a conversation between possible collaborators, **not**
+a campaign begging for coverage.
+
+First-mail checklist:
+
+1. Introduce as Luipy, developer of Helio-3 The Lab.
+2. Thank the like, match, or stated interest (only what is recorded).
+3. State launch situation briefly (no invented dates).
+4. Show interest in creating a bundle, joining one, or exploring another collab.
+5. Stay flexible if dates do not align.
+6. Offer email or Discord `luipy56` when useful.
+7. Sign only as Luipy.
+
+Rules:
+
+- Like/match ≠ agreement.
+- Do not set a default discount. If relevant: open to suggestions on name and %.
+- If their game is already out: propose reconnecting when Helio-3 ships.
+- If they have a planned date: do not promise Helio-3 will be ready then.
+- “Join later” = an option **we** would agree later, not a unilateral obligation
+  on the other party.
+
+## Press and creators
+
+- Prefer outlets that cover similar games.
+- Affinity of content over follower count alone.
+- Personalize only with verified facts.
+- Short subject: game + concrete reason to open.
+- Who I am, what the game is, why it may fit **them**.
+- Links: Steam, trailer, press kit, game access when authorized.
+- Authorized key → “Steam key included” in the subject when appropriate.
+- Never invent keys; never store keys in public agendas/files.
+- No begging for coverage, reply, or positive reviews.
+- Avoid self-hype (“unforgettable experience”).
+- No mass unpersonalized blasts; no repeated chase of silence.
+
+## Tone
+
+- English for outbound mail unless Luipy asks otherwise.
+- Spanish for Discord with Luipy.
+- No emoticons, no em dash.
+- Clear, personal, direct.

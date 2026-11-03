@@ -38,6 +38,8 @@ When the operator names **code-task**, Superpowers (harvest only), `/code-task`,
 
 When the operator names **impeccable** / `/impeccable`: read `.cursor/skills/impeccable/SKILL.md` (markdown playbooks under `/root/outils/impeccable`). No npm, no engine, no hooks. When they name **ui-ux-pro-max** / **pro max**: read `.cursor/skills/ui-ux-pro-max/SKILL.md` (CSV lookup only). Impeccable owns process. Same gate as Archify / Brag / Humanizer / code-task.
 
+When the operator names **helio-outreach** / “Activa helio-outreach” / Helio-3 outreach agenda: read `.cursor/skills/helio-outreach/SKILL.md` (`disable-model-invocation`). Agenda under `data/helio-outreach/agenda.json`. Draft ≠ send. No auto-mail. Do not load for normal Helio coding or fleet ops.
+
 ### Cursor modes (Discord /ca)
 
 - Do not `SwitchMode` to `plan` or rely on `CreatePlan` alone (Discord only sees `--print` text).

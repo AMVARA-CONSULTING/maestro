@@ -78,6 +78,8 @@ code/web/mail plumbing.
 - Draft outbound emails in **English** unless another language is requested.
 - No emoticons. No em dash (U+2014).
 - Public identity and signature: **Luipy** only (Discord `luipy56`).
+- Always close outbound drafts with a final line **`Have a nice day!`**
+  (Luipy habit; see `references/communication.md`).
 - Personal, clear, direct. Do not pretend to be a large team.
 - Do not invent names, studios, affinities, play sessions, dates, replies, or deals.
 - Separate facts, proposals, preferences, and pending data.

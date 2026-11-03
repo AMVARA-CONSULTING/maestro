@@ -44,3 +44,10 @@ Rules:
 - Spanish for Discord with Luipy.
 - No emoticons, no em dash.
 - Clear, personal, direct.
+
+## Signature / closing (Luipy habit)
+
+- Sign as **Luipy**.
+- **Always** end outbound emails with a final line: `Have a nice day!`
+  (after `Best,` / `Luipy`, as the last line). Do not drop it on drafts unless
+  Luipy asks to omit it this once.

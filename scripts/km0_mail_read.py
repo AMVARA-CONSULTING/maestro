@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""On-demand KM0 mailbox reader for Maestro (doveadm over ssh amvara10).
+"""On-demand KM0 mailbox tool for Maestro (doveadm/sendmail over ssh amvara10).
 
 Default mailbox: luipy@ldeluipy.es (aliases support@ / forwarded@ / info@ land there).
-No secrets printed. Read-only unless --mark-seen (or get's default seen mark).
+No secrets printed. Send only via explicit `send` with --yes (operator confirmed).
 """
 
 from __future__ import annotations
@@ -11,13 +11,15 @@ import argparse
 import email
 import email.header
 import email.policy
+import email.utils
 import json
 import os
 import re
 import shlex
 import subprocess
 import sys
-from email.message import Message
+import uuid
+from email.message import EmailMessage, Message
 from pathlib import Path
 
 DEFAULT_USER = "luipy@ldeluipy.es"
@@ -508,6 +510,128 @@ def cmd_attach(args: argparse.Namespace) -> int:
     return 0
 
 
+def parse_addr_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    out: list[str] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        name, addr = email.utils.parseaddr(part)
+        addr = (addr or part).strip().lower()
+        if "@" not in addr:
+            raise SystemExit(f"invalid address: {part}")
+        out.append(addr)
+    return out
+
+
+def build_outbound_message(
+    *,
+    mail_from: str,
+    to_addrs: list[str],
+    cc_addrs: list[str],
+    subject: str,
+    body: str,
+) -> bytes:
+    msg = EmailMessage()
+    msg["From"] = mail_from
+    msg["To"] = ", ".join(to_addrs)
+    if cc_addrs:
+        msg["Cc"] = ", ".join(cc_addrs)
+    msg["Subject"] = subject
+    msg["Date"] = email.utils.formatdate(localtime=False)
+    msg["Message-ID"] = f"<{uuid.uuid4()}@ldeluipy.es>"
+    msg["MIME-Version"] = "1.0"
+    text = body.replace("\r\n", "\n").strip() + "\n"
+    msg.set_content(text)
+    return msg.as_bytes()
+
+
+def postfix_send(
+    *,
+    envelope_from: str,
+    recipients: list[str],
+    raw_message: bytes,
+    timeout: int = 120,
+) -> str:
+    if not recipients:
+        raise SystemExit("no recipients")
+    # Pipe RFC822 into postfix sendmail on amvara10 (mynetworks).
+    recip = " ".join(shlex.quote(r) for r in recipients)
+    remote = (
+        f"cd {shlex.quote(COMPOSE_DIR)} && "
+        f"docker compose exec -T postfix "
+        f"sendmail -i -f {shlex.quote(envelope_from)} -- {recip}"
+    )
+    cmd = ["ssh", SSH_HOST, remote]
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=raw_message,
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"sendmail timed out after {timeout}s") from exc
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace")
+        raise SystemExit(f"sendmail failed ({proc.returncode}): {err[:500]}")
+    return (proc.stdout or b"").decode("utf-8", errors="replace").strip()
+
+
+def cmd_send(args: argparse.Namespace) -> int:
+    """Send mail. Requires --yes after explicit Luipy confirmation."""
+    if not args.yes:
+        raise SystemExit(
+            "refusing send without --yes (operator must confirm the final text first)"
+        )
+    mail_from = require_user(args.user)
+    to_addrs = parse_addr_list(args.to)
+    if not to_addrs:
+        raise SystemExit("--to is required")
+    cc_addrs = parse_addr_list(args.cc)
+    subject = (args.subject or "").strip()
+    if not subject:
+        raise SystemExit("--subject is required")
+
+    if args.body_file:
+        body = Path(args.body_file).read_text(encoding="utf-8")
+    elif args.body is not None:
+        body = args.body
+    else:
+        body = sys.stdin.read()
+    if not body.strip():
+        raise SystemExit("empty body")
+
+    raw = build_outbound_message(
+        mail_from=mail_from,
+        to_addrs=to_addrs,
+        cc_addrs=cc_addrs,
+        subject=subject,
+        body=body,
+    )
+    recipients = list(dict.fromkeys([*to_addrs, *cc_addrs]))
+    postfix_send(envelope_from=mail_from, recipients=recipients, raw_message=raw)
+    result = {
+        "ok": True,
+        "from": mail_from,
+        "to": to_addrs,
+        "cc": cc_addrs,
+        "subject": subject,
+        "bytes": len(raw),
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f"sent from={mail_from} to={','.join(to_addrs)} "
+            f"cc={','.join(cc_addrs) or '-'} subject={subject!r} bytes={len(raw)}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     shared = argparse.ArgumentParser(add_help=False)
     shared.add_argument(
@@ -601,6 +725,23 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--part", type=int, help="1-based attachment index")
     s.add_argument("--mark-seen", action="store_true")
     s.set_defaults(func=cmd_attach)
+
+    s = sub.add_parser(
+        "send",
+        parents=[shared],
+        help="send mail (requires --yes after Luipy confirms final text)",
+    )
+    s.add_argument("--to", required=True, help="comma-separated To addresses")
+    s.add_argument("--cc", default="", help="comma-separated Cc addresses")
+    s.add_argument("--subject", required=True)
+    s.add_argument("--body", help="body text (else --body-file or stdin)")
+    s.add_argument("--body-file", help="read body from file")
+    s.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm send (mandatory; no dry auto-send)",
+    )
+    s.set_defaults(func=cmd_send)
 
     return p
 

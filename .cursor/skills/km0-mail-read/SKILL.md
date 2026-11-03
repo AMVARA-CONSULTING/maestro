@@ -70,6 +70,9 @@ python3 /root/bots/maestro/scripts/km0_mail_read.py get 19
 python3 /root/bots/maestro/scripts/km0_mail_read.py get 19 --no-mark-seen
 python3 /root/bots/maestro/scripts/km0_mail_read.py attach 19 \
   --outdir /root/bots/maestro/data/outbound/<thread_id>
+python3 /root/bots/maestro/scripts/km0_mail_read.py send --yes \
+  --to someone@example.com --cc support@ldeluipy.es \
+  --subject "Subject" --body-file /path/to/body.txt
 ```
 
 Put `--box` / `--user` / `--json` **after** the subcommand (shared parent flags).
@@ -83,7 +86,11 @@ Put `--box` / `--user` / `--json` **after** the subcommand (shared parent flags)
 | `search Q` | `doveadm TEXT` search (headers+body) |
 | `get UID` | Full body; **marks Seen** by default (`--no-mark-seen` to skip) |
 | `attach UID` | Save attachments to `--outdir` |
+| `send` | Outbound from allowlisted From; **requires `--yes`** |
 | `mailboxes` | Show allowlist + boxes |
+
+`send` injects via Postfix on amvara10 (`-f` = `--user`). Never call without
+Luipy’s explicit final text + send permission.
 
 `--json` available on list/search/get/last for machine-readable output.
 

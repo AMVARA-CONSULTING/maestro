@@ -36,7 +36,11 @@ Happy to continue here by email or on Discord (luipy56).
 
 Best,
 Luipy
+
+Have a nice day!
 ```
+
+(Always keep the final `Have a nice day!` line unless Luipy omits it.)
 
 ## Developer — already published peer
 

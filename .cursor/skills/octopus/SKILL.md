@@ -46,9 +46,12 @@ No cron, no background mail, no scheduled checks unless Luipy asks for them.
 |-------|------|------|
 | Skill | `.cursor/skills/octopus/SKILL.md` | Activation + workflow |
 | References | `.cursor/skills/octopus/references/` | Stable criteria + models |
-| Agenda (JSON) | `/root/bots/maestro/data/octopus/agenda.json` | **Only** editable register |
+| Agenda (JSON) | `/root/bots/maestro/data/octopus/agenda.json` | **Only** editable register (JSON) |
 | Agenda view | `/root/bots/maestro/data/octopus/agenda.md` | Generated view (never edit by hand) |
 | History log | `/root/bots/maestro/data/octopus/history.jsonl` | Append-only change trail |
+
+Schema **v2**: one contact → many `games[]` (status per game). See
+`references/agenda-schema.md`.
 
 `data/` is gitignored. Contacts stay on the Maestro host, **not** in the
 public web/press-kit tree and **not** in git.
@@ -112,15 +115,19 @@ code/web/mail plumbing.
 Discord-safe monospace block (no Markdown pipe tables):
 
 ```
-Contacto              Juego                 Estado              Ultima            Proximo
-IdecoGames            The Wrong Shift       contactado          out: (fecha?)     revisar respuesta
+Contacto              Email                        Juego                        Estado juego       Proximo
+Mediaverse Labs       hello@mediaverselabs.com     IRON FURY                    identificado       draft Discord
+Mediaverse Labs       hello@mediaverselabs.com     The Night Shift              identificado       draft Discord
 ```
+
+(One row per **game**. Same contact may appear several times.)
 
 ## Update rules
 
 - Read the current JSON before editing.
-- Dedupe by email, studio, game, URL. Do not merge ambiguous identities.
-- Update only affected fields; append history.
+- Dedupe by email first: same email → **one contact**, append/merge `games[]`.
+- Dedupe games by title / `game_url` / `match_url`. Do not merge ambiguous identities.
+- Update only affected fields; append history. Prefer per-game status over contact-only.
 - Import date ≠ email send date. Unknown dates stay empty (never invent “today”).
 - `borrador_preparado` ≠ sent. Luipy confirming a send → `contactado` with that source.
 - Like/match ≠ bundle accepted.

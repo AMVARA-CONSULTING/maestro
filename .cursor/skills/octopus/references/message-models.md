@@ -42,6 +42,9 @@ Have a nice day!
 
 (Always keep the final `Have a nice day!` line unless Luipy omits it.)
 
+Do **not** add Mad Octopus match board URLs (`madoctopus.fun/…`) in the body.
+Name the match in plain text; store the link in the agenda only.
+
 ## Developer — already published peer
 
 Emphasize reconnect **after** Helio-3 ships. Do not imply their current

@@ -16,6 +16,10 @@ First-mail checklist:
 7. Sign only as Luipy.
 8. Link Steam/web with normal URLs — **never** write “Steam AppID …” in the body
    (keeps the AppID in `helio3-context.md` for agents only).
+9. **Do not** put `madoctopus.fun` (or other Mad Octopus) URLs in outbound
+   mail bodies. Rspamd URIBL has greylisted outbound with those links
+   (2026-11-04). Keep the match URL in the agenda only; mention Mad Octopus
+   in plain text if needed.
 
 Rules:
 

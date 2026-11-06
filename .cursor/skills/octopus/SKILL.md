@@ -67,6 +67,7 @@ code/web/mail plumbing.
 | Step | Who | Rule |
 |------|-----|------|
 | Read inbound collab mail | **MMS** | `km0_mail_read.py` (often `--box forwarded`) |
+| Mark processed mail Seen | **MMS** | After review/vs-agenda; unread = not processed |
 | Draft reply | **Octopus** | Deliver in **Discord only** (outbound `.txt` if long) |
 | Edit | Luipy | Discord |
 | Send | **MMS** | Only on explicit “envía / send this” + final body + To: |
@@ -74,6 +75,8 @@ code/web/mail plumbing.
 
 **Never** create or save drafts in Roundcube / IMAP Drafts / Sent as staging.
 “Prepara un mail” always means a Discord draft. Draft ≠ send. No auto-mail.
+After Mad Octopus inbox sweeps, mark reviewed UIDs **Seen** so later passes
+only need unread / new mail.
 
 ## Behaviour with Luipy
 
@@ -106,8 +109,9 @@ code/web/mail plumbing.
 3. Identify the ask and existing commitments.
 4. Prepare reply or update. **Post drafts in Discord** (never the mail account).
 5. Record only what actually happened.
-6. Show a short result and next step when one exists.
-7. Regenerate `agenda.md` from JSON after any write
+6. **Mark processed Mad Octopus / collab mail Seen** via MMS (batch OK).
+7. Show a short result and next step when one exists.
+8. Regenerate `agenda.md` from JSON after any write
    (`python3 /root/bots/maestro/.cursor/skills/octopus/scripts/agenda_view.py`).
 
 ### Agenda summary (“¿cómo va la agenda?”)

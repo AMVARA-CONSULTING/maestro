@@ -94,6 +94,15 @@ Luipy’s explicit final text + send permission.
 
 `--json` available on list/search/get/last for machine-readable output.
 
+### Read flags (Luipy preference)
+
+- Default: mark processed mail **Seen** (`get` / `last` already do this).
+- After a **batch review** (Mad Octopus / vs-agenda / “mails nuevos”), mark
+  every processed UID Seen even if some were fetched with `--no-mark-seen`.
+- **Unread = not yet processed by Maestro.** Do not leave reviewed mail unread
+  on purpose.
+- Use `--no-mark-seen` only when Luipy asks for a quiet peek.
+
 ## Discord / safety
 
 - Summarize in chat; long bodies → outbound `.txt`/`.md` under the thread outbound dir.

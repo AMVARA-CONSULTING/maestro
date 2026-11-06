@@ -48,7 +48,9 @@ Rules:
 
 - English for outbound mail unless Luipy asks otherwise.
 - Spanish for Discord with Luipy.
-- No emoticons, no em dash.
+- No emoticons.
+- **No em dash `—` (U+2014)** in outbound emails or mail drafts. Hard ban
+  (Luipy 2026-11-06). Prefer `.` `,` `:` or ASCII `-`.
 - Clear, personal, direct.
 
 ## Signature / closing (Luipy habit)

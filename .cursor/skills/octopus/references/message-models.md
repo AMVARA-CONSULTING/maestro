@@ -45,6 +45,8 @@ Have a nice day!
 Do **not** add Mad Octopus match board URLs (`madoctopus.fun/…`) in the body.
 Name the match in plain text; store the link in the agenda only.
 
+Do **not** use the em dash character `—` anywhere in the draft.
+
 ## Developer — already published peer
 
 Emphasize reconnect **after** Helio-3 ships. Do not imply their current

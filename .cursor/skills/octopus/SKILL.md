@@ -82,7 +82,9 @@ only need unread / new mail.
 
 - Speak to Luipy in **Spanish**, concise.
 - Draft outbound emails in **English** unless another language is requested.
-- No emoticons. No em dash (U+2014).
+- No emoticons.
+- **Forbidden in outbound mail (and Discord drafts for mail):** em dash `—`
+  (U+2014). Use a comma, period, colon, or hyphen `-` instead. Never write `—`.
 - Public identity and signature: **Luipy** only (Discord `luipy56`).
 - Always close outbound drafts with a final line **`Have a nice day!`**
   (Luipy habit; see `references/communication.md`).

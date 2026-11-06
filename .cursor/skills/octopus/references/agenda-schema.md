@@ -72,8 +72,8 @@ if `games.length == 1`, mirror that game; if many, `game` may be `"N games"`.
 ## Status values (contact rollup + per game)
 
 `identificado`, `borrador_preparado`, `contactado`, `en_conversacion`,
-`pendiente_de_lanzamiento`, `acuerdo_confirmado`, `colaboracion_activa`,
-`pausado`, `cerrado`
+`pendiente_de_lanzamiento` (sleep until Helio-3 The Lab release; keep history),
+`acuerdo_confirmado`, `colaboracion_activa`, `pausado`, `cerrado`
 
 ## Dedupe keys (in order)
 

@@ -35,7 +35,7 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 
 | Gate | When | Default behaviour |
 |------|------|-------------------|
-| `session_mode` | NL entry only | `ca` vs `ca_persist`; oneshot heuristic overrides sticky `ca_persist` (ticket status Qs → `/ca`); low conf → heuristic; else Cursor NL router |
+| `session_mode` | NL entry only | `ca` vs `ca_persist`; oneshot heuristic overrides sticky `ca_persist` (ticket status Qs / `set NNNN to sleep` → `/ca`); low conf → heuristic; else Cursor NL router |
 | `catalog_project` | Session /ca start | Catalog id or `none`; fine-tune sidecar `:11437` (v6 ckpt + ticket/#NNNN→`redmine` unless another project is named); fail-open to text resolve |
 | `reply_quality` | Pre-send | `send` / `rewrite` (max 3); fine-tune sidecar `:11438` (v0.5.21); fail-open send |
 | `harm_intent` | **Temporarily disabled** | See next section |

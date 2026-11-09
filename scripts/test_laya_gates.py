@@ -296,12 +296,18 @@ def test_session_mode_heuristics() -> None:
     assert looks_like_oneshot_qa("is ticket #8434 done?")
     assert looks_like_oneshot_qa("qué tickets se tocaron hoy?")
     assert looks_like_oneshot_qa("está cerrado el #8066?")
+    # Atomic Redmine status flip → /ca (not persist).
+    assert looks_like_oneshot_qa("set 3573 to sleep")
+    assert looks_like_oneshot_qa("set #3573 to sleep")
+    assert looks_like_oneshot_qa("pon 3573 a sleep")
+    assert looks_like_oneshot_qa("3573 to closed")
     assert not looks_like_oneshot_qa("vamos a actualizar la web de km0 con un plan")
     assert looks_like_persist_work("vamos a hacer un plan para migrar gitlab")
     assert not looks_like_persist_work("qué versión tiene gitlab?")
     q = question_session_mode()
     blob = (q["instructions"] + " " + " ".join(q["criteria"].values())).casefold()
     assert "ticket" in blob and "8434" in blob
+    assert "3573" in blob and "sleep" in blob
     print("OK session_mode_heuristics")
 
 

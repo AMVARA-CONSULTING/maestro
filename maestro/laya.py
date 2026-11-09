@@ -152,35 +152,47 @@ def _parse_answer(
     )
 
 
+# Atomic Redmine status change in one short NL line → /ca (not a persist thread).
+_TICKET_STATUS_ONESHOT_RE = re.compile(
+    r"(?:"
+    r"(?:set|put|move|mark|change)\s+#?(?P<id1>\d{3,6})\s+(?:to|as)\s+\w+"
+    r"|(?:pon|pasa|cambia|marca)\s+#?(?P<id2>\d{3,6})\s+(?:a|en|como)\s+\w+"
+    r"|#?(?P<id3>\d{3,6})\s+(?:to\s+)?"
+    r"(?:sleep|schläft|schlaeft|closed|cerrado|done|feedback|resolved|new|wip)"
+    r")",
+    re.IGNORECASE,
+)
+
+
 def question_session_mode() -> dict[str, Any]:
     return {
         "type": "choice",
         "instructions": (
             "Choose exactly one Maestro entry command with high certainty. "
             "Always pick ca or ca_persist. Never refuse. Never ask the human. "
-            "Default to ca for a single question→answer (ES or EN), including "
-            "Redmine/ticket status lookups. "
-            "Examples that MUST be ca (one answer, no thread): "
+            "Default to ca for a single question→answer OR one atomic Redmine "
+            "ticket action (ES or EN). "
+            "Examples that MUST be ca (one answer / one status flip, no thread): "
             "'which MIF Tickets have been worked on today?', "
             "'is ticket #8434 done?', 'qué tickets se tocaron hoy?', "
-            "'está cerrado el #8066?'. "
+            "'está cerrado el #8066?', 'set 3573 to sleep', "
+            "'pon #3573 a sleep'. "
             "Use ca_persist only when the operator clearly starts ongoing work "
             "(plan, upgrade, multi-step change, or an open-ended collaboration)."
         ),
         "criteria": {
             "ca": (
-                "One-shot Q&A / inspect only. Status and lookup questions stay "
-                "here even if they mention tickets/Redmine. ES: qué versión, "
-                "está funcionando, dónde está, qué tickets hoy, está hecho el "
-                "#N?, healthy?. EN: what version, is it up, where is X, which "
-                "tickets were worked today, is ticket #N done?. One factual "
-                "answer; no Discord thread."
+                "One-shot Q&A, inspect, or a single atomic ticket status change. "
+                "ES: qué versión, está funcionando, dónde está, qué tickets hoy, "
+                "está hecho el #N?, pon 3573 a sleep. EN: what version, is it "
+                "up, which tickets today, is ticket #N done?, set 3573 to sleep. "
+                "One factual answer or one Redmine field flip; no Discord thread."
             ),
             "ca_persist": (
                 "Multi-turn work only. ES: vamos a actualizar…, vamos a hacer un "
                 "plan… EN: let's upgrade/plan/implement/migrate/refactor. Needs "
-                "a Discord thread and more turns. Not a single status or "
-                "'is ticket done' question."
+                "a Discord thread and more turns. Not a single status question "
+                "or 'set NNNN to sleep'."
             ),
         },
     }
@@ -215,13 +227,18 @@ def looks_like_persist_work(text: str) -> bool:
 
 
 def looks_like_oneshot_qa(text: str) -> bool:
-    """True for short factual Q&A that should be /ca, not a persist thread."""
+    """True for short one-shot NL that should be /ca, not a persist thread.
+
+    Covers factual Q&A and atomic Redmine status flips (e.g. ``set 3573 to sleep``).
+    """
     raw = (text or "").strip()
     if not raw or len(raw) > 220:
         return False
     if looks_like_persist_work(raw):
         return False
     t = raw.casefold()
+    if _TICKET_STATUS_ONESHOT_RE.search(raw):
+        return True
     cues = (
         "qué versión",
         "que version",

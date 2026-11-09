@@ -158,20 +158,29 @@ def question_session_mode() -> dict[str, Any]:
         "instructions": (
             "Choose exactly one Maestro entry command with high certainty. "
             "Always pick ca or ca_persist. Never refuse. Never ask the human. "
-            "Default to ca for a single question→answer (ES or EN). "
+            "Default to ca for a single question→answer (ES or EN), including "
+            "Redmine/ticket status lookups. "
+            "Examples that MUST be ca (one answer, no thread): "
+            "'which MIF Tickets have been worked on today?', "
+            "'is ticket #8434 done?', 'qué tickets se tocaron hoy?', "
+            "'está cerrado el #8066?'. "
             "Use ca_persist only when the operator clearly starts ongoing work "
             "(plan, upgrade, multi-step change, or an open-ended collaboration)."
         ),
         "criteria": {
             "ca": (
-                "One-shot Q&A / inspect only. ES: qué versión, está funcionando, "
-                "dónde está, healthy?, dime la versión. EN: what version, is it "
-                "up, where is X. One factual answer; no Discord thread."
+                "One-shot Q&A / inspect only. Status and lookup questions stay "
+                "here even if they mention tickets/Redmine. ES: qué versión, "
+                "está funcionando, dónde está, qué tickets hoy, está hecho el "
+                "#N?, healthy?. EN: what version, is it up, where is X, which "
+                "tickets were worked today, is ticket #N done?. One factual "
+                "answer; no Discord thread."
             ),
             "ca_persist": (
                 "Multi-turn work only. ES: vamos a actualizar…, vamos a hacer un "
                 "plan… EN: let's upgrade/plan/implement/migrate/refactor. Needs "
-                "a Discord thread and more turns. Not a single status question."
+                "a Discord thread and more turns. Not a single status or "
+                "'is ticket done' question."
             ),
         },
     }
@@ -242,8 +251,34 @@ def looks_like_oneshot_qa(text: str) -> bool:
         "esta corriendo",
         "status of",
         "estado de",
+        # Ticket / Redmine status lookups (still one-shot).
+        "is ticket",
+        "ticket #",
+        "tickets have been",
+        "tickets were",
+        "worked on today",
+        "worked today",
+        "which tickets",
+        "which mif",
+        "qué tickets",
+        "que tickets",
+        "tickets hoy",
+        "tickets de hoy",
+        "está hecho",
+        "esta hecho",
+        "está cerrado",
+        "esta cerrado",
+        "está done",
+        "esta done",
+        "is #",
+        "done?",
     )
     if any(c in t for c in cues):
+        return True
+    # Bare "#NNNN … done/status" without the word ticket.
+    if re.search(r"#\d{3,6}\b", t) and any(
+        w in t for w in ("done", "cerrado", "hecho", "status", "estado", "?")
+    ):
         return True
     # Short interrogative without change verbs.
     if "?" in raw and len(raw) <= 120:

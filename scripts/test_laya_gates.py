@@ -289,9 +289,19 @@ def test_session_mode_heuristics() -> None:
     assert looks_like_oneshot_qa("qué versión tiene gitlab?")
     assert looks_like_oneshot_qa("está funcionando opencloud?")
     assert looks_like_oneshot_qa("dónde está el compose de km0-web?")
+    # Ralf-style ticket status lookups → /ca, not persist.
+    assert looks_like_oneshot_qa(
+        "which MIF Tickets have been worked on today?"
+    )
+    assert looks_like_oneshot_qa("is ticket #8434 done?")
+    assert looks_like_oneshot_qa("qué tickets se tocaron hoy?")
+    assert looks_like_oneshot_qa("está cerrado el #8066?")
     assert not looks_like_oneshot_qa("vamos a actualizar la web de km0 con un plan")
     assert looks_like_persist_work("vamos a hacer un plan para migrar gitlab")
     assert not looks_like_persist_work("qué versión tiene gitlab?")
+    q = question_session_mode()
+    blob = (q["instructions"] + " " + " ".join(q["criteria"].values())).casefold()
+    assert "ticket" in blob and "8434" in blob
     print("OK session_mode_heuristics")
 
 

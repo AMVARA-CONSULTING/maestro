@@ -17,6 +17,22 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def parse_session_timestamp(raw: str | None) -> datetime | None:
+    """Parse an ISO session timestamp to aware UTC datetime."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 @dataclass
 class SessionRecord:
     thread_id: int
@@ -38,6 +54,24 @@ class SessionRecord:
     agent: str = "cursor"
     #: cursor-agent / agent-local ``--model`` for this thread.
     cursor_model: str = "auto"
+    #: Last operator/agent activity (ISO UTC). Used by the daily idle sweep.
+    last_activity_at: str = ""
+
+    def activity_timestamp(self) -> datetime | None:
+        """Effective activity time (last_activity_at, else created_at)."""
+        return parse_session_timestamp(self.last_activity_at) or parse_session_timestamp(
+            self.created_at
+        )
+
+    def idle_for(self, *, now: datetime | None = None) -> float | None:
+        """Seconds since last activity, or None if unknown."""
+        stamp = self.activity_timestamp()
+        if stamp is None:
+            return None
+        ref = now or datetime.now(timezone.utc)
+        if ref.tzinfo is None:
+            ref = ref.replace(tzinfo=timezone.utc)
+        return max(0.0, (ref.astimezone(timezone.utc) - stamp).total_seconds())
 
     @classmethod
     def from_dict(cls, raw: dict) -> SessionRecord:
@@ -55,6 +89,8 @@ class SessionRecord:
         if agent_raw not in {"cursor", "pi"}:
             agent_raw = "cursor"
         cursor_model = str(raw.get("cursor_model") or "auto").strip() or "auto"
+        created_at = str(raw.get("created_at") or _utc_now())
+        last_activity_at = str(raw.get("last_activity_at") or "").strip() or created_at
         return cls(
             thread_id=int(raw["thread_id"]),
             cursor_chat_id=str(raw["cursor_chat_id"]),
@@ -65,12 +101,13 @@ class SessionRecord:
             parent_channel_id=int(raw["parent_channel_id"]),
             anchor_message_id=int(raw.get("anchor_message_id") or 0),
             status=str(raw.get("status") or "closed"),
-            created_at=str(raw.get("created_at") or _utc_now()),
+            created_at=created_at,
             closed_at=raw.get("closed_at"),
             thread_name=str(raw.get("thread_name") or ""),
             mentioned_issue_ids=mentioned or None,
             agent=agent_raw,
             cursor_model=cursor_model,
+            last_activity_at=last_activity_at,
         )
 
 
@@ -196,3 +233,30 @@ class SessionStore:
         self._sessions[str(thread_id)] = rec
         self.save()
         return rec
+
+    def touch_activity(self, thread_id: int) -> SessionRecord | None:
+        """Bump last_activity_at for an active persist session (idle-sweep clock)."""
+        rec = self.get_active(thread_id)
+        if rec is None:
+            return None
+        rec.last_activity_at = _utc_now()
+        self._sessions[str(thread_id)] = rec
+        self.save()
+        return rec
+
+    def list_idle_active(
+        self, *, idle_days: int, now: datetime | None = None
+    ) -> list[SessionRecord]:
+        """Active sessions whose last activity is at least ``idle_days`` ago."""
+        if idle_days <= 0:
+            return []
+        cutoff_s = float(idle_days) * 86400.0
+        ref = now or datetime.now(timezone.utc)
+        out: list[SessionRecord] = []
+        for rec in self.iter_active():
+            idle = rec.idle_for(now=ref)
+            if idle is None:
+                continue
+            if idle >= cutoff_s:
+                out.append(rec)
+        return out

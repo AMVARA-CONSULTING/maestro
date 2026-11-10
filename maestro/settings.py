@@ -421,7 +421,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         int(raw_rm_default) if raw_rm_default.isdigit() else MAESTRO_LOST_FOUND_ISSUE_ID
     )
 
-    # Operator default: 7 days idle → auto /thread_end. 0 disables.
+    # Operator default: 7 days idle → daily auto /thread_end sweep. 0 disables.
     env_ttl = (os.environ.get("MAESTRO_THREAD_IDLE_TTL_DAYS") or "").strip()
     cfg_ttl = (
         discord_cfg.get("thread_idle_ttl_days")

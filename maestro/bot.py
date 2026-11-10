@@ -140,7 +140,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
-5. Idle **7d** (no agent work / no @Maestro turn) → auto `/thread_end`
+5. Idle **≥7d** (daily sweep on persisted last activity) → auto `/thread_end`
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
@@ -156,7 +156,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone does **not** wake; if you @mention while replying, the cited message is injected.
 
 **Also**
-• Persist idle TTL: **7d** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
+• Persist idle TTL: **7d** default · daily restart-safe sweep on `last_activity_at` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
 • Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:Yes|Super|Ultra`)
@@ -468,7 +468,7 @@ class MaestroBot(discord.Client):
         self._last_thread_text: dict[int, str] = {}
         self._thread_slots: dict[int, AgentProcSlot] = {}
         self._oneshot_slots: dict[int, AgentProcSlot] = {}
-        self._thread_ttl_tasks: dict[int, asyncio.Task[None]] = {}
+        self._idle_sweep_task: asyncio.Task[None] | None = None
         self._attachment_cleanup_task: asyncio.Task[None] | None = None
         self._token_alert_cooldown = TokenAlertCooldown(settings.state_dir)
         self.laya = LayaClient(
@@ -492,51 +492,27 @@ class MaestroBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self._register_commands()
 
-    def _thread_idle_ttl_seconds(self) -> float:
-        days = int(self.settings.thread_idle_ttl_days or 0)
-        if days <= 0:
-            return 0.0
-        return float(days) * 86400.0
+    # Daily idle sweep (cron-like). Restart-safe: uses sessions.last_activity_at.
+    _IDLE_SWEEP_INTERVAL_SECONDS = 24 * 3600
+    _IDLE_SWEEP_BOOT_DELAY_SECONDS = 60
 
-    def _cancel_thread_ttl(self, thread_id: int) -> None:
-        task = self._thread_ttl_tasks.pop(thread_id, None)
-        if task is None or task.done():
-            return
-        task.cancel()
-
-    def _arm_thread_ttl(self, thread_id: int) -> None:
-        """Start / reset idle TTL for an active persist thread (no-op while busy)."""
-        self._cancel_thread_ttl(thread_id)
-        ttl = self._thread_idle_ttl_seconds()
-        if ttl <= 0:
-            return
-        if self.sessions.get_active(thread_id) is None:
-            return
-        if self.thread_queues.is_busy(thread_id):
-            return
-        self._thread_ttl_tasks[thread_id] = asyncio.create_task(
-            self._thread_ttl_wait(thread_id, ttl),
-            name=f"maestro-thread-ttl-{thread_id}",
-        )
+    def _touch_thread_activity(self, thread_id: int) -> None:
+        """Persist last activity for the daily idle sweep."""
+        self.sessions.touch_activity(thread_id)
 
     def _on_thread_queue_idle(self, thread_id: int) -> None:
-        self._arm_thread_ttl(thread_id)
+        self._touch_thread_activity(thread_id)
 
-    async def _thread_ttl_wait(self, thread_id: int, ttl: float) -> None:
-        try:
-            await asyncio.sleep(ttl)
-        except asyncio.CancelledError:
-            return
-        if self._thread_ttl_tasks.get(thread_id) is not asyncio.current_task():
-            return
-        self._thread_ttl_tasks.pop(thread_id, None)
+    async def _close_idle_thread(self, thread_id: int, *, days: int) -> None:
         if self.sessions.get_active(thread_id) is None:
             return
         if self.thread_queues.is_busy(thread_id):
+            logger.info(
+                "idle sweep skip busy thread=%s days=%s", thread_id, days
+            )
             return
-        days = int(self.settings.thread_idle_ttl_days or 0)
         logger.info(
-            "persist idle TTL expired thread=%s days=%s → auto thread_end",
+            "idle sweep close thread=%s days=%s → auto thread_end",
             thread_id,
             days,
         )
@@ -553,7 +529,7 @@ class MaestroBot(discord.Client):
                 )
             except discord.HTTPException as e:
                 logger.warning(
-                    "idle TTL notice failed thread=%s: %s", thread_id, e
+                    "idle sweep notice failed thread=%s: %s", thread_id, e
                 )
         try:
             await self.end_persist_thread(
@@ -563,7 +539,46 @@ class MaestroBot(discord.Client):
                 close_label="Session closed (idle TTL)",
             )
         except Exception:
-            logger.exception("idle TTL thread_end failed thread=%s", thread_id)
+            logger.exception("idle sweep thread_end failed thread=%s", thread_id)
+
+    async def _run_idle_sweep(self) -> int:
+        """Close active sessions idle ≥ configured days. Returns closed count."""
+        days = int(self.settings.thread_idle_ttl_days or 0)
+        if days <= 0:
+            return 0
+        idle = self.sessions.list_idle_active(idle_days=days)
+        closed = 0
+        for rec in idle:
+            before = self.sessions.get_active(rec.thread_id)
+            if before is None:
+                continue
+            await self._close_idle_thread(rec.thread_id, days=days)
+            if self.sessions.get_active(rec.thread_id) is None:
+                closed += 1
+        if idle:
+            logger.info(
+                "idle sweep done candidates=%s closed=%s days=%s",
+                len(idle),
+                closed,
+                days,
+            )
+        return closed
+
+    async def _idle_sweep_loop(self) -> None:
+        """Cron-like daily review of persist-thread idle age."""
+        try:
+            await asyncio.sleep(self._IDLE_SWEEP_BOOT_DELAY_SECONDS)
+        except asyncio.CancelledError:
+            return
+        while True:
+            try:
+                await self._run_idle_sweep()
+            except Exception:
+                logger.exception("idle sweep failed")
+            try:
+                await asyncio.sleep(self._IDLE_SWEEP_INTERVAL_SECONDS)
+            except asyncio.CancelledError:
+                return
 
     def _is_allowed(self, user_id: int) -> bool:
         return self.settings.is_allowed_user(user_id)
@@ -1924,7 +1939,7 @@ class MaestroBot(discord.Client):
         if resolved.warning:
             bits.insert(1, f"⚠ {resolved.warning}")
         await interaction.response.send_message("\n".join(bits))
-        self._arm_thread_ttl(ch.id)
+        self._touch_thread_activity(ch.id)
 
     async def _post_original_msg(self, thread: discord.Thread, text: str) -> None:
         """Echo the operator's first prompt into the new persist thread."""
@@ -2155,6 +2170,7 @@ class MaestroBot(discord.Client):
                 except discord.HTTPException:
                     pass
 
+        created = datetime.now(timezone.utc).isoformat()
         rec = SessionRecord(
             thread_id=thread.id,
             cursor_chat_id=chat_id,
@@ -2165,11 +2181,12 @@ class MaestroBot(discord.Client):
             parent_channel_id=home.id,
             anchor_message_id=anchor_message.id,
             status="active",
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=created,
             thread_name=name,
             mentioned_issue_ids=extract_issue_ids(first_text) or None,
             agent=agent_kind,
             cursor_model=session_model,
+            last_activity_at=created,
         )
         self.sessions.upsert(rec)
 
@@ -2183,7 +2200,7 @@ class MaestroBot(discord.Client):
         )
         ttl_days = int(self.settings.thread_idle_ttl_days or 0)
         ttl_note = (
-            f" Idle **{ttl_days}d** → auto `/thread_end`."
+            f" Idle **≥{ttl_days}d** → daily auto `/thread_end`."
             if ttl_days > 0
             else ""
         )
@@ -2214,7 +2231,7 @@ class MaestroBot(discord.Client):
         if model_warning:
             ready_line += f"\n⚠ {model_warning}"
         ttl_ready = (
-            f" · idle **{ttl_days}d** → auto `/thread_end`"
+            f" · idle **≥{ttl_days}d** → daily auto `/thread_end`"
             if ttl_days > 0
             else ""
         )
@@ -2237,13 +2254,13 @@ class MaestroBot(discord.Client):
         )
         if not first_text.strip():
             await thread.send("First turn had no text or usable images.")
-            self._arm_thread_ttl(thread.id)
+            self._touch_thread_activity(thread.id)
             return thread
-        self._cancel_thread_ttl(thread.id)
+        self._touch_thread_activity(thread.id)
         status, _pos = await self.thread_queues.enqueue(thread.id, first_text)
         if status == "full":
             await thread.send("Could not enqueue first task (queue full).")
-            self._arm_thread_ttl(thread.id)
+            self._touch_thread_activity(thread.id)
         return thread
 
     async def _run_debate_slash(
@@ -2272,7 +2289,7 @@ class MaestroBot(discord.Client):
             if is_unknown_interaction_error(e):
                 return
             raise
-        self._cancel_thread_ttl(ch.id)
+        self._touch_thread_activity(ch.id)
         job = encode_debate_job(focus or "")
         status, pos = await self.thread_queues.enqueue(ch.id, job)
         if status == "started":
@@ -2483,7 +2500,7 @@ class MaestroBot(discord.Client):
             cleanup_debate_workspace(tmp)
 
     async def _handle_queued_thread_turn(self, thread_id: int, text: str) -> None:
-        self._cancel_thread_ttl(thread_id)
+        self._touch_thread_activity(thread_id)
         rec = self.sessions.get_active(thread_id)
         if rec is None:
             return
@@ -2966,7 +2983,6 @@ class MaestroBot(discord.Client):
         use_llm: bool = True,
         close_label: str = "Session closed",
     ) -> None:
-        self._cancel_thread_ttl(thread_id)
         rec = self.sessions.get_active(thread_id) or self.sessions.get(thread_id)
         channel = self.get_channel(thread_id)
         if channel is None:
@@ -3097,9 +3113,8 @@ class MaestroBot(discord.Client):
             return
         msg = await self.stop_persist_run(ch.id)
         await interaction.response.send_message(msg)
-        # stop clears work; if already idle, re-arm TTL (on_idle also arms after kill).
-        if not self.thread_queues.is_busy(ch.id):
-            self._arm_thread_ttl(ch.id)
+        # stop counts as activity; on_idle also touches after kill.
+        self._touch_thread_activity(ch.id)
 
     async def _run_thread_end(
         self,
@@ -3163,8 +3178,8 @@ class MaestroBot(discord.Client):
                 me = self.user
                 raw = message.content or ""
                 if me is None or not starts_with_bot_mention(raw, me.id):
-                    # Human-only chat still counts as activity for idle TTL.
-                    self._arm_thread_ttl(message.channel.id)
+                    # Human-only chat still counts as activity for idle sweep.
+                    self._touch_thread_activity(message.channel.id)
                     return
                 text = strip_bot_mention(raw, me.id)
                 operator_plain = text
@@ -3174,7 +3189,7 @@ class MaestroBot(discord.Client):
                     and message.reference.message_id is not None
                 )
                 if not text and not files and not has_ref:
-                    self._arm_thread_ttl(message.channel.id)
+                    self._touch_thread_activity(message.channel.id)
                     return
                 dest = thread_attachments_dir(
                     self.settings.state_dir, message.channel.id
@@ -3197,10 +3212,10 @@ class MaestroBot(discord.Client):
                     except discord.HTTPException:
                         pass
                 if not text.strip():
-                    self._arm_thread_ttl(message.channel.id)
+                    self._touch_thread_activity(message.channel.id)
                     return
                 self._track_mentioned_issues(message.channel.id, text)
-                self._cancel_thread_ttl(message.channel.id)
+                self._touch_thread_activity(message.channel.id)
                 job = text
                 if looks_like_debate_cue(operator_plain):
                     job = encode_debate_job(debate_focus_from_nl(operator_plain))
@@ -3225,7 +3240,7 @@ class MaestroBot(discord.Client):
                     )
                 except discord.HTTPException:
                     pass
-                self._arm_thread_ttl(message.channel.id)
+                self._touch_thread_activity(message.channel.id)
                 return
 
         addressed, via = _message_addresses_bot(self, message)
@@ -3612,6 +3627,11 @@ class MaestroBot(discord.Client):
                     logger.info("attachment TTL boot cleanup removed %s path(s)", removed)
             except Exception:
                 logger.exception("attachment TTL boot cleanup failed")
+        if self._idle_sweep_task is None or self._idle_sweep_task.done():
+            self._idle_sweep_task = asyncio.create_task(
+                self._idle_sweep_loop(),
+                name="maestro-idle-sweep",
+            )
 
     async def on_ready(self) -> None:
         user = self.user
@@ -3623,17 +3643,18 @@ class MaestroBot(discord.Client):
             await self.change_presence(activity=activity)
         except discord.HTTPException as e:
             logger.warning("change_presence(watching v%s) failed: %s", __version__, e)
-        # Re-arm idle TTL for sessions that survived a restart (queue is empty in-memory).
-        armed = 0
-        for rec in self.sessions.iter_active():
-            self._arm_thread_ttl(rec.thread_id)
-            armed += 1
+        # Idle close is a daily sweep on persisted last_activity_at (restart-safe).
+        idle_candidates = 0
+        days = int(self.settings.thread_idle_ttl_days or 0)
+        if days > 0:
+            idle_candidates = len(self.sessions.list_idle_active(idle_days=days))
         homes_fmt = ",".join(
             f"{h.guild_id}:{h.channel_id}" for h in self.settings.homes
         ) or f"{self.settings.guild_id}:{self.settings.channel_id}"
         logger.info(
             "Maestro online as %s (%s) | v%s | homes=%s | thread_home_fallback=%s | host=%s | "
-            "nl=%s | message_content=%s | projects=%s | idle_ttl_min=%s | ttl_armed=%s",
+            "nl=%s | message_content=%s | projects=%s | idle_ttl_days=%s | "
+            "idle_candidates=%s | active_sessions=%s",
             user,
             user.id if user else "?",
             __version__,
@@ -3644,7 +3665,8 @@ class MaestroBot(discord.Client):
             self.settings.message_content_intent,
             len(self.catalog.all_active()),
             self.settings.thread_idle_ttl_days,
-            armed,
+            idle_candidates,
+            len(self.sessions.iter_active()),
         )
 
 

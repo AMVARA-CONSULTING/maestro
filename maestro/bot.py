@@ -14,6 +14,7 @@ from maestro.attachments import (
     CLEANUP_INTERVAL_SECONDS,
     SavedAttachment,
     count_attached_files_in_prompt,
+    format_attached_files_block,
     list_allowed_attachments,
     merge_text_with_attachments,
     oneshot_attachments_dir,
@@ -136,7 +137,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 
 **Quick start**
 1. `/list_projects` — hosts & projects
-2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** / reply from any listen guild channel)
+2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
 5. Idle **7d** (no agent work / no @Maestro turn) → auto `/thread_end`
@@ -152,7 +153,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
-• `@Maestro` / reply — NL → usually `ca_persist` (router always Auto unless you ask for a model)
+• `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone does **not** wake; if you @mention while replying, the cited message is injected.
 
 **Also**
 • Persist idle TTL: **7d** default → auto `/thread_end` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
@@ -228,30 +229,132 @@ Then a blank line.
 Then 2-5 short bullets of concrete outcomes (what changed and the result). Prefer paths, hosts, #issue ids, and short log facts when useful. Skip filler, process chatter, and empty “discussed X” lines. If little happened, 1-2 bullets is enough. Use English only (ASD-STE100: short sentences). The same bullets are posted to Discord and embedded in the MaestroBot Redmine close note, which must never mix languages. No secrets, tokens, passwords, or credential-bearing paths. No screenshots or file-attachment talk unless the operator asked for them. Plain Discord markdown only. No other preamble."""
 
 
-async def _message_addresses_bot(
+_REF_CONTENT_MAX = 4000
+_REF_BLOCK_MARKER = "### Replied Discord message"
+
+
+def _message_addresses_bot(
     client: discord.Client, message: discord.Message
 ) -> tuple[bool, str]:
+    """NL wake gate: @mention only. Reply alone must not wake Maestro."""
     me = client.user
     if me is None:
         return False, ""
     if me in message.mentions or me.id in message.raw_mentions:
         return True, "mention"
+    return False, ""
+
+
+async def _resolve_referenced_message(
+    message: discord.Message,
+) -> discord.Message | None:
+    """Return the Discord message this one replies to / forwards, if available."""
     ref = message.reference
     if ref is None or ref.message_id is None:
-        return False, ""
+        return None
     resolved = ref.resolved
-    if resolved is None:
-        try:
-            resolved = await message.channel.fetch_message(ref.message_id)
-        except (discord.NotFound, discord.HTTPException):
-            return False, ""
+    if isinstance(resolved, discord.DeletedReferencedMessage):
+        return None
+    if isinstance(resolved, discord.Message):
+        return resolved
+    channel = message.channel
+    if ref.channel_id and getattr(channel, "id", None) not in (None, ref.channel_id):
+        # Cross-channel reference: only resolve when we can fetch that channel.
+        guild = message.guild
+        if guild is None:
+            return None
+        other = guild.get_channel(ref.channel_id)
+        if other is None:
+            try:
+                other = await guild.fetch_channel(ref.channel_id)
+            except (discord.NotFound, discord.HTTPException, discord.Forbidden):
+                return None
+        if not isinstance(other, (discord.TextChannel, discord.Thread)):
+            return None
+        channel = other
     try:
-        author = resolved.author
-    except AttributeError:
-        return False, ""
-    if author.id == me.id:
-        return True, "reply_to_bot"
-    return False, ""
+        fetched = await channel.fetch_message(ref.message_id)
+    except (discord.NotFound, discord.HTTPException, discord.Forbidden):
+        return None
+    return fetched if isinstance(fetched, discord.Message) else None
+
+
+def _format_referenced_message_block(
+    ref_msg: discord.Message,
+    *,
+    saved: list[SavedAttachment] | None = None,
+) -> str:
+    author = getattr(ref_msg.author, "display_name", None) or str(ref_msg.author)
+    author_id = getattr(ref_msg.author, "id", "?")
+    content = (ref_msg.content or "").strip()
+    if len(content) > _REF_CONTENT_MAX:
+        content = content[:_REF_CONTENT_MAX].rstrip() + "\n…(truncated)"
+    ch = getattr(ref_msg, "channel", None)
+    channel_id = getattr(ch, "id", None) or "?"
+    lines = [
+        _REF_BLOCK_MARKER,
+        "",
+        f"author: {author} (id={author_id})",
+        f"message_id: {ref_msg.id}",
+        f"channel_id: {channel_id}",
+        "",
+        "content:",
+        content or "(no text)",
+    ]
+    if saved:
+        attach_block = format_attached_files_block(saved)
+        if attach_block:
+            # Keep one coherent section; rename the stock attachments header.
+            attach_block = attach_block.replace(
+                "### Attached files",
+                "### Replied message attachments",
+                1,
+            )
+            lines.extend(["", attach_block])
+    elif ref_msg.attachments:
+        names = ", ".join(
+            (a.filename or "file") for a in ref_msg.attachments[:20]
+        )
+        extra = len(ref_msg.attachments) - 20
+        if extra > 0:
+            names = f"{names}, …(+{extra})"
+        lines.extend(["", f"attachments (names only; not downloaded): {names}"])
+    return "\n".join(lines)
+
+
+def _merge_operator_text_with_reply(operator_text: str, reply_block: str) -> str:
+    op = (operator_text or "").strip()
+    block = (reply_block or "").strip()
+    if not block:
+        return op
+    if not op:
+        return (
+            f"{block}\n\n### Operator request\n\n"
+            "(no additional text; see replied message above)"
+        )
+    if _REF_BLOCK_MARKER in op:
+        return op
+    return f"{block}\n\n### Operator request\n\n{op}"
+
+
+async def _enrich_text_with_discord_reply(
+    message: discord.Message,
+    text: str,
+    *,
+    dest: Path | None = None,
+) -> tuple[str, list[str]]:
+    """Prepend cited Discord message into agent text. Never used as a wake signal."""
+    ref_msg = await _resolve_referenced_message(message)
+    if ref_msg is None:
+        return (text or "").strip(), []
+    errors: list[str] = []
+    saved: list[SavedAttachment] = []
+    if dest is not None and list_allowed_attachments(ref_msg):
+        result = await save_message_attachments(ref_msg, dest)
+        errors.extend(result.errors)
+        saved = list(result.saved)
+    block = _format_referenced_message_block(ref_msg, saved=saved or None)
+    return _merge_operator_text_with_reply(text, block), errors
 
 
 async def _nl_edit_or_reply(
@@ -2034,12 +2137,19 @@ class MaestroBot(discord.Client):
             pass
 
         first_text = text.strip()
-        if source_message is not None and list_allowed_attachments(source_message):
+        if source_message is not None:
             dest = thread_attachments_dir(self.settings.state_dir, thread.id)
-            first_text, img_errors, _n = await self._prepare_message_text(
+            attach_errors: list[str] = []
+            if list_allowed_attachments(source_message):
+                first_text, img_errors, _n = await self._prepare_message_text(
+                    source_message, first_text, dest=dest
+                )
+                attach_errors.extend(img_errors)
+            first_text, ref_errors = await _enrich_text_with_discord_reply(
                 source_message, first_text, dest=dest
             )
-            for err in img_errors:
+            attach_errors.extend(ref_errors)
+            for err in attach_errors:
                 try:
                     await thread.send(f"**Attachment** · {err}")
                 except discord.HTTPException:
@@ -3057,32 +3167,43 @@ class MaestroBot(discord.Client):
                     self._arm_thread_ttl(message.channel.id)
                     return
                 text = strip_bot_mention(raw, me.id)
+                operator_plain = text
                 files = list_allowed_attachments(message)
-                if not text and not files:
+                has_ref = (
+                    message.reference is not None
+                    and message.reference.message_id is not None
+                )
+                if not text and not files and not has_ref:
                     self._arm_thread_ttl(message.channel.id)
                     return
+                dest = thread_attachments_dir(
+                    self.settings.state_dir, message.channel.id
+                )
+                attach_errors: list[str] = []
                 if files:
-                    dest = thread_attachments_dir(
-                        self.settings.state_dir, message.channel.id
-                    )
                     text, img_errors, _n = await self._prepare_message_text(
                         message, text, dest=dest
                     )
-                    for err in img_errors:
-                        try:
-                            await message.reply(
-                                f"**Attachment** · {err}", mention_author=False
-                            )
-                        except discord.HTTPException:
-                            pass
+                    attach_errors.extend(img_errors)
+                text, ref_errors = await _enrich_text_with_discord_reply(
+                    message, text, dest=dest
+                )
+                attach_errors.extend(ref_errors)
+                for err in attach_errors:
+                    try:
+                        await message.reply(
+                            f"**Attachment** · {err}", mention_author=False
+                        )
+                    except discord.HTTPException:
+                        pass
                 if not text.strip():
                     self._arm_thread_ttl(message.channel.id)
                     return
                 self._track_mentioned_issues(message.channel.id, text)
                 self._cancel_thread_ttl(message.channel.id)
                 job = text
-                if looks_like_debate_cue(text):
-                    job = encode_debate_job(debate_focus_from_nl(text))
+                if looks_like_debate_cue(operator_plain):
+                    job = encode_debate_job(debate_focus_from_nl(operator_plain))
                 status, pos = await self.thread_queues.enqueue(
                     message.channel.id, job
                 )
@@ -3107,7 +3228,7 @@ class MaestroBot(discord.Client):
                 self._arm_thread_ttl(message.channel.id)
                 return
 
-        addressed, via = await _message_addresses_bot(self, message)
+        addressed, via = _message_addresses_bot(self, message)
         if not addressed:
             return
 
@@ -3127,12 +3248,19 @@ class MaestroBot(discord.Client):
         n_files = len(list_allowed_attachments(message))
         if not user_text.strip() and n_files:
             user_text = "Review the attached file(s)."
+        # Fast-prefix routes need the bare operator text (not the reply block).
+        fast = try_fast_route(user_text)
+        # Inject cited message for Laya + router + agent (wake is still @mention only).
+        enriched_text, _ref_errs = await _enrich_text_with_discord_reply(
+            message, user_text, dest=None
+        )
         chat_log.info(
-            "nl input via=%s user=%s text_len=%s files=%s",
+            "nl input via=%s user=%s text_len=%s files=%s reply=%s",
             via,
             message.author.id,
-            len(user_text),
+            len(enriched_text),
             n_files,
+            _REF_BLOCK_MARKER in enriched_text,
         )
 
         status_msg: discord.Message | None = None
@@ -3143,7 +3271,6 @@ class MaestroBot(discord.Client):
 
         # ping/help/… skip Laya. ca/ca_persist fast-prefix → harm only.
         # Else NL: Laya harm + session_mode first; fail-open → Cursor router.
-        fast = try_fast_route(user_text)
         laya_inv: NLInvoke | None = None
         needs_laya = self.laya.enabled and (
             fast is None or fast.command in {"ca", "ca_persist"}
@@ -3152,7 +3279,7 @@ class MaestroBot(discord.Client):
             await _nl_edit_or_reply(message, status_msg, _LAYA_STATUS_CONSULT)
             include_mode = fast is None
             blocked, laya_status, laya_inv = await self._laya_check_harm(
-                user_text, include_session_mode=include_mode
+                enriched_text, include_session_mode=include_mode
             )
             if blocked:
                 await _nl_edit_or_reply(
@@ -3200,7 +3327,7 @@ class MaestroBot(discord.Client):
                 workspace=self.settings.repo_root,
                 prompts_dir=self.settings.prompts_dir,
                 state_dir=self.settings.state_dir,
-                user_text=user_text,
+                user_text=enriched_text,
                 via=via,
                 timeout_seconds=self.settings.nl_router_timeout,
                 model=CURSOR_MODEL_AUTO,
@@ -3213,7 +3340,7 @@ class MaestroBot(discord.Client):
                 )
         except TimeoutError as e:
             logger.warning("nl router timeout: %s", e)
-            outcome = fallback_ca(user_text)
+            outcome = fallback_ca(enriched_text)
             await route_beat.stop()
             await _nl_edit_or_reply(
                 message,
@@ -3222,7 +3349,7 @@ class MaestroBot(discord.Client):
             )
         except Exception:
             logger.exception("nl router failed")
-            outcome = fallback_ca(user_text)
+            outcome = fallback_ca(enriched_text)
             await route_beat.stop()
             await _nl_edit_or_reply(
                 message,
@@ -3234,7 +3361,7 @@ class MaestroBot(discord.Client):
 
         if isinstance(outcome, NLParseError):
             chat_log.info("nl parse error detail=%s → fallback ca", outcome.detail)
-            inv = fallback_ca(user_text)
+            inv = fallback_ca(enriched_text)
             await _nl_edit_or_reply(
                 message,
                 status_msg,
@@ -3359,16 +3486,22 @@ class MaestroBot(discord.Client):
             return
         if cmd == "ca":
             text = str(args.get("text") or "").strip()
+            dest = oneshot_attachments_dir(self.settings.state_dir, message.id)
+            attach_errors: list[str] = []
             if list_allowed_attachments(message):
-                dest = oneshot_attachments_dir(self.settings.state_dir, message.id)
                 text, img_errors, _n = await self._prepare_message_text(
                     message, text, dest=dest
                 )
-                for err in img_errors:
-                    try:
-                        await message.channel.send(f"**Attachment** · {err}")
-                    except discord.HTTPException:
-                        pass
+                attach_errors.extend(img_errors)
+            text, ref_errors = await _enrich_text_with_discord_reply(
+                message, text, dest=dest
+            )
+            attach_errors.extend(ref_errors)
+            for err in attach_errors:
+                try:
+                    await message.channel.send(f"**Attachment** · {err}")
+                except discord.HTTPException:
+                    pass
 
             run_id = message.id
             slot = AgentProcSlot()

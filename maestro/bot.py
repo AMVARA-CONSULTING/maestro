@@ -157,6 +157,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 
 **Also**
 • Persist idle TTL: **7d** default · daily restart-safe sweep on `last_activity_at` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
+• Persist thread title: bound → `project · host · stamp`; unbound / soft-`maestro` → slug from first msg (new threads only)
 • Attachments (images, PDF, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
 • Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:Yes|Super|Ultra`)
@@ -424,10 +425,92 @@ def _slug_from_request(text: str, *, max_words: int = 6, max_len: int = 48) -> s
     return cut.rstrip(" ·.,;:!-") or cleaned[:max_len]
 
 
+def _looks_like_maestro_product(text: str) -> bool:
+    """True when the operator clearly means Maestro bot / this repo (not a soft default)."""
+    t = " ".join((text or "").casefold().split())
+    if not t:
+        return False
+    strong = (
+        "/root/bots/maestro",
+        "bots/maestro",
+        "maestro.service",
+        "/restart_maestro",
+        "restart_maestro",
+        "sessions.json",
+        "idle ttl",
+        "idle_ttl",
+        "thread_idle",
+        "/thread_end",
+        "/ca_persist",
+        "/ca_model",
+        "/stop_ca",
+        "/list_projects",
+        "cursor-agent",
+        "ca_persist",
+    )
+    if any(s in t for s in strong):
+        return True
+    if "maestro" in t:
+        ops = (
+            " bot",
+            "discord",
+            "persist",
+            "slash",
+            "nl router",
+            "laya",
+            "runtime",
+            "__version__",
+            "watching",
+            "self",
+            "orchestrat",
+        )
+        # Leading "maestro" / "maestro," also counts with ops tokens.
+        padded = f" {t} "
+        if any(o in padded for o in ops):
+            return True
+    return False
+
+
+def _slug_looks_secret(slug: str) -> bool:
+    """Heuristic: do not put token-like blobs in Discord thread titles."""
+    s = (slug or "").strip()
+    if not s:
+        return False
+    low = s.casefold()
+    if any(x in low for x in ("sk-", "ghp_", "gho_", "xox", "api_key", "token=", "bearer ")):
+        return True
+    compact = "".join(ch for ch in s if ch.isalnum() or ch in "-_")
+    if len(compact) >= 32 and all(
+        ch in "0123456789abcdefABCDEF-_" for ch in compact
+    ):
+        return True
+    return False
+
+
+def _sanitize_thread_label(label: str) -> str:
+    """Discord-safe short label (no controls / everyone pings)."""
+    text = (label or "").replace("\n", " ").replace("\r", " ")
+    text = "".join(ch for ch in text if ch.isprintable())
+    text = " ".join(text.split())
+    for bad in ("@everyone", "@here"):
+        text = text.replace(bad, "").replace(bad.casefold(), "")
+    text = text.strip(" ·.,;:!-")
+    return text[:48]
+
+
 def _thread_label(project_id: str, text: str = "") -> str:
-    if project_id and project_id.casefold() != "none":
-        return project_id
-    return _slug_from_request(text) or "general"
+    """Persist thread left label: catalog id, or msg slug when unbound/soft-maestro."""
+    pid = (project_id or "none").strip()
+    pid_cf = pid.casefold()
+    use_slug = pid_cf in {"", "none", "unbound"}
+    if pid_cf == "maestro" and not _looks_like_maestro_product(text):
+        use_slug = True
+    if not use_slug and pid:
+        return pid
+    slug = _sanitize_thread_label(_slug_from_request(text))
+    if len(slug) < 2 or _slug_looks_secret(slug):
+        return "unbound"
+    return slug
 
 
 def _thread_name(
@@ -441,7 +524,8 @@ def _thread_name(
     """Discord thread title: ``label · host · <cursor-stamp>``.
 
     Third field matches Redmine collapse stamps: first 8 hex chars of the
-    Cursor chat UUID (not Discord HHMM).
+    Cursor chat UUID (not Discord HHMM). New unbound / soft-``maestro`` binds
+    use a slug from the first operator message (create-time only).
     """
     stamp = cursor_session_stamp(cursor_chat_id)
     lab = (label or "").strip() or _thread_label(project_id, text)
@@ -2091,6 +2175,20 @@ class MaestroBot(discord.Client):
         except FileNotFoundError as e:
             await _notify(str(e))
             raise
+
+        # Soft/default ``maestro`` without product intent → unbound bind + msg slug title.
+        # New persist sessions only (never rewrite existing threads).
+        if (
+            project_id.casefold() == "maestro"
+            and not _looks_like_maestro_product(text)
+        ):
+            logger.info(
+                "persist soft-maestro → unbound (title from first msg)"
+            )
+            await _notify(
+                "Laya/default `maestro` → unbound · thread title from your message"
+            )
+            workspace, project_id, project = self._workspace_for_project(None)
 
         try:
             home = await self._get_thread_home_channel(guild_id)

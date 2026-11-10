@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Run the persist-thread idle sweep once (REST-only; does not steal the gateway).
 
-Default is dry-run. Pass ``--apply`` to close idle Discord threads and session rows.
+Uses the same close path as ``/thread_end`` (home-channel summary + optional
+Redmine) via ``MaestroBot._close_idle_thread`` / ``end_persist_thread``.
+
+Default is dry-run. Pass ``--apply`` to close idle sessions.
 
 Usage::
 
     cd /root/bots/maestro && .venv/bin/python scripts/run_idle_sweep.py
     cd /root/bots/maestro && .venv/bin/python scripts/run_idle_sweep.py --apply
     cd /root/bots/maestro && .venv/bin/python scripts/run_idle_sweep.py --apply --limit 1
+    cd /root/bots/maestro && .venv/bin/python scripts/run_idle_sweep.py --apply --mode super
 """
 
 from __future__ import annotations
@@ -22,12 +26,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import discord
-
-from maestro.attachments import purge_thread_attachments
-from maestro.outbound import purge_thread_outbound
-from maestro.sessions import SessionStore
-from maestro.settings import load_settings
+from maestro.bot import (  # noqa: E402
+    MaestroBot,
+    _THREAD_END_CLEAN_NO,
+    _THREAD_END_CLEAN_SUPER,
+    _THREAD_END_CLEAN_ULTRA,
+    _THREAD_END_CLEAN_YES,
+    normalize_thread_end_clean,
+)
+from maestro.settings import load_settings  # noqa: E402
 
 
 def _parse_args() -> argparse.Namespace:
@@ -49,60 +56,92 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Override idle days (default: settings thread_idle_ttl_days)",
     )
+    p.add_argument(
+        "--mode",
+        choices=("no", "yes", "super", "ultra"),
+        default="no",
+        help=(
+            "Same as /thread_end clean: no=full (LLM+Redmine+home), "
+            "yes=LLM+home no Redmine, super=reference+home, ultra=silent. "
+            "Default: no (matches production idle sweep)."
+        ),
+    )
     return p.parse_args()
 
 
 async def _close_one(
-    client: discord.Client,
-    store: SessionStore,
+    bot: MaestroBot,
     *,
     thread_id: int,
     days: int,
-    state_dir: Path,
+    mode: str,
 ) -> str:
-    rec = store.get_active(thread_id)
+    rec = bot.sessions.get_active(thread_id)
     if rec is None:
         return f"skip {thread_id}: not active"
-
-    channel = None
-    try:
-        channel = await client.fetch_channel(thread_id)
-    except discord.HTTPException as e:
-        store.close(thread_id)
-        purge_thread_attachments(state_dir, thread_id)
-        purge_thread_outbound(state_dir, thread_id)
-        return f"closed map {thread_id}: channel missing ({e})"
-
-    if isinstance(channel, discord.Thread):
-        try:
-            await channel.send(
-                f"**Idle TTL** · {days}d with no activity · auto `/thread_end` "
-                f"(manual sweep test)…"
-            )
-        except discord.HTTPException:
-            pass
-        try:
-            await channel.delete(reason="Maestro idle sweep test")
-        except discord.HTTPException as e:
-            try:
-                await channel.edit(archived=True, locked=True)
-                store.close(thread_id)
-                purge_thread_attachments(state_dir, thread_id)
-                purge_thread_outbound(state_dir, thread_id)
-                return f"archived {thread_id}: delete failed ({e})"
-            except discord.HTTPException as e2:
-                return f"fail {thread_id}: delete/archive failed ({e2})"
-    else:
-        store.close(thread_id)
-        purge_thread_attachments(state_dir, thread_id)
-        purge_thread_outbound(state_dir, thread_id)
-        return f"closed map {thread_id}: not a thread"
-
-    store.close(thread_id)
-    purge_thread_attachments(state_dir, thread_id)
-    purge_thread_outbound(state_dir, thread_id)
     name = rec.thread_name or rec.project_id
-    return f"closed {thread_id}: {name}"
+    parent_id = rec.parent_channel_id
+
+    if mode == _THREAD_END_CLEAN_ULTRA:
+        # Match /thread_end clean:Ultra — still announce idle reason in-thread.
+        channel = bot.get_channel(thread_id)
+        if channel is None:
+            try:
+                channel = await bot.fetch_channel(thread_id)
+            except Exception:
+                channel = None
+        if channel is not None:
+            try:
+                await channel.send(
+                    f"**Idle TTL** · {days}d with no activity · auto `/thread_end`…"
+                )
+            except Exception:
+                pass
+        await bot.end_persist_thread(
+            thread_id,
+            notify_channel=None,
+            summarize=False,
+            post_redmine=False,
+            use_llm=False,
+            close_label="Session closed (idle TTL)",
+        )
+        return f"closed silent {thread_id}: {name} (parent={parent_id})"
+
+    # Production idle path (and /thread_end clean:No|Yes|Super).
+    if mode == _THREAD_END_CLEAN_NO:
+        await bot._close_idle_thread(thread_id, days=days)
+    else:
+        channel = bot.get_channel(thread_id)
+        if channel is None:
+            try:
+                channel = await bot.fetch_channel(thread_id)
+            except Exception:
+                channel = None
+        if channel is not None:
+            try:
+                await channel.send(
+                    f"**Idle TTL** · {days}d with no activity · auto `/thread_end`…"
+                )
+            except Exception:
+                pass
+        await bot.end_persist_thread(
+            thread_id,
+            notify_channel=None,
+            summarize=True,
+            post_redmine=mode == _THREAD_END_CLEAN_NO,
+            use_llm=mode in {_THREAD_END_CLEAN_NO, _THREAD_END_CLEAN_YES},
+            close_label="Session closed (idle TTL)",
+        )
+
+    still = bot.sessions.get_active(thread_id)
+    if still is not None:
+        return f"fail {thread_id}: still active after close"
+    return (
+        f"closed {thread_id}: {name} · parent={parent_id} · "
+        f"mode={mode} (home report"
+        f"{' + Redmine' if mode == _THREAD_END_CLEAN_NO else ''}"
+        f"{'' if mode != _THREAD_END_CLEAN_SUPER else ', reference only'})"
+    )
 
 
 async def _amain(args: argparse.Namespace) -> int:
@@ -112,21 +151,26 @@ async def _amain(args: argparse.Namespace) -> int:
         print("idle TTL disabled (days<=0); nothing to do")
         return 0
 
-    store = SessionStore(settings.state_dir / "sessions.json")
+    mode = normalize_thread_end_clean(args.mode)
+    bot = MaestroBot(settings)
     now = datetime.now(timezone.utc)
-    idle = store.list_idle_active(idle_days=days, now=now)
+    idle = bot.sessions.list_idle_active(idle_days=days, now=now)
     idle.sort(key=lambda r: r.activity_timestamp() or now)
 
-    print(f"ttl_days={days} active={len(store.iter_active())} idle={len(idle)}")
+    print(
+        f"ttl_days={days} mode={mode} active={len(list(bot.sessions.iter_active()))} "
+        f"idle={len(idle)}"
+    )
     for r in idle:
         sec = r.idle_for(now=now) or 0.0
         print(
             f"  {r.thread_id}  idle_days={sec / 86400:.1f}  "
-            f"project={r.project_id}  name={r.thread_name!r}"
+            f"project={r.project_id}  parent={r.parent_channel_id}  "
+            f"name={r.thread_name!r}"
         )
 
     if not args.apply:
-        print("dry-run only · pass --apply to close")
+        print("dry-run only · pass --apply to close (same path as /thread_end)")
         return 0
 
     targets = idle if args.limit <= 0 else idle[: args.limit]
@@ -139,22 +183,20 @@ async def _amain(args: argparse.Namespace) -> int:
         print("DISCORD_TOKEN missing", file=sys.stderr)
         return 2
 
-    intents = discord.Intents.none()
-    client = discord.Client(intents=intents)
-    await client.login(token)
+    # REST login only — do not connect() / start(), so the live bot keeps the gateway.
+    await bot.login(token)
     try:
         for rec in targets:
-            msg = await _close_one(
-                client,
-                store,
-                thread_id=rec.thread_id,
-                days=days,
-                state_dir=settings.state_dir,
-            )
+            try:
+                msg = await _close_one(
+                    bot, thread_id=rec.thread_id, days=days, mode=mode
+                )
+            except Exception as e:
+                msg = f"error {rec.thread_id}: {e}"
             print(msg)
     finally:
-        await client.close()
-    print(f"done · closed_attempted={len(targets)}")
+        await bot.close()
+    print(f"done · closed_attempted={len(targets)} · mode={mode}")
     return 0
 
 

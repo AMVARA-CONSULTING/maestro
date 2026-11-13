@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -153,7 +154,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
-• `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone does **not** wake; if you @mention while replying, the cited message is injected.
+• `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone / reply-author ping to Maestro does **not** wake; an explicit `@Maestro` in the text does (cited reply still injected when awake)
 
 **Also**
 • Persist idle TTL: **7d** default · daily restart-safe sweep on `last_activity_at` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
@@ -234,14 +235,58 @@ _REF_CONTENT_MAX = 4000
 _REF_BLOCK_MARKER = "### Replied Discord message"
 
 
+_BOT_MENTION_RE = re.compile(r"<@!?(?P<id>\d+)>")
+
+
+def _content_bot_mention_count(content: str, bot_user_id: int) -> int:
+    return sum(
+        1
+        for m in _BOT_MENTION_RE.finditer(content or "")
+        if m.group("id") == str(bot_user_id)
+    )
+
+
+def _strip_one_leading_bot_mention(content: str, bot_user_id: int) -> str:
+    """Remove a single leading <@bot> / <@!bot> (Discord reply-author ping)."""
+    return re.sub(
+        rf"^\s*<@!?{bot_user_id}>\s*",
+        "",
+        content or "",
+        count=1,
+    )
+
+
+def _message_reply_targets_bot(
+    message: discord.Message, bot_user_id: int
+) -> bool:
+    """True when this message replies/forwards a message authored by the bot."""
+    ref = message.reference
+    if ref is None or ref.message_id is None:
+        return False
+    resolved = ref.resolved
+    if resolved is None or isinstance(resolved, discord.DeletedReferencedMessage):
+        return False
+    author = getattr(resolved, "author", None)
+    return getattr(author, "id", None) == bot_user_id
+
+
 def _message_addresses_bot(
     client: discord.Client, message: discord.Message
 ) -> tuple[bool, str]:
-    """NL wake gate: @mention only. Reply alone must not wake Maestro."""
+    """NL wake gate: explicit @Maestro in content.
+
+    Reply alone must not wake. A Discord reply-author ping to Maestro (leading
+    ``<@bot>`` when replying to the bot) also must not wake — that is how
+    clients tag the replied-to author even when the human only meant ``@Yoel``.
+    Mentions metadata without a content token is ignored.
+    """
     me = client.user
     if me is None:
         return False, ""
-    if me in message.mentions or me.id in message.raw_mentions:
+    content = message.content or ""
+    if _message_reply_targets_bot(message, me.id):
+        content = _strip_one_leading_bot_mention(content, me.id)
+    if _content_bot_mention_count(content, me.id) > 0:
         return True, "mention"
     return False, ""
 

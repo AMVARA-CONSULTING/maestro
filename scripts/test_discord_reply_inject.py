@@ -31,6 +31,7 @@ def test_wake_mention_only() -> None:
         mentions=[me],
         raw_mentions=[111],
         reference=None,
+        content="<@111> do something",
     )
     ok, via = _message_addresses_bot(client, msg_mention)  # type: ignore[arg-type]
     assert ok and via == "mention"
@@ -39,9 +40,77 @@ def test_wake_mention_only() -> None:
         mentions=[],
         raw_mentions=[],
         reference=SimpleNamespace(message_id=999, resolved=SimpleNamespace(author=me)),
+        content="just a reply, no ping",
     )
     ok2, via2 = _message_addresses_bot(client, msg_reply_only)  # type: ignore[arg-type]
     assert not ok2 and via2 == ""
+
+
+def test_wake_ignores_mentions_metadata_without_content_token() -> None:
+    me = _FakeUser(111)
+    client = SimpleNamespace(user=me)
+    msg = SimpleNamespace(
+        mentions=[me],
+        raw_mentions=[111],
+        reference=None,
+        content="Good job <@488728568457854976> Thanks!",
+    )
+    ok, via = _message_addresses_bot(client, msg)  # type: ignore[arg-type]
+    assert not ok and via == ""
+
+
+def test_wake_ignores_reply_author_ping_to_bot() -> None:
+    """Ralf-style: reply to Maestro + @Yoel thanks must not open NL/ca_persist."""
+    me = _FakeUser(1543637303354728458)
+    yoel = 488728568457854976
+    client = SimpleNamespace(user=me)
+    msg = SimpleNamespace(
+        mentions=[me, _FakeUser(yoel)],
+        raw_mentions=[me.id, yoel],
+        reference=SimpleNamespace(
+            message_id=1570512914228580464,
+            resolved=SimpleNamespace(author=me),
+        ),
+        content=(
+            f"<@{me.id}> Woah. Good Job <@{yoel}> Thanks. You are adding value!"
+        ),
+    )
+    ok, via = _message_addresses_bot(client, msg)  # type: ignore[arg-type]
+    assert not ok and via == ""
+
+
+def test_wake_reply_to_bot_with_extra_explicit_mention() -> None:
+    me = _FakeUser(111)
+    client = SimpleNamespace(user=me)
+    msg = SimpleNamespace(
+        mentions=[me],
+        raw_mentions=[111],
+        reference=SimpleNamespace(
+            message_id=1,
+            resolved=SimpleNamespace(author=me),
+        ),
+        # Discord reply ping + a second explicit @Maestro in the body.
+        content="<@111> please continue <@111> and check apache",
+    )
+    ok, via = _message_addresses_bot(client, msg)  # type: ignore[arg-type]
+    assert ok and via == "mention"
+
+
+def test_wake_reply_to_someone_else_with_maestro_mention() -> None:
+    me = _FakeUser(111)
+    other = _FakeUser(222)
+    client = SimpleNamespace(user=me)
+    msg = SimpleNamespace(
+        mentions=[me],
+        raw_mentions=[111],
+        reference=SimpleNamespace(
+            message_id=1,
+            resolved=SimpleNamespace(author=other),
+        ),
+        content="<@111> check this thread",
+    )
+    ok, via = _message_addresses_bot(client, msg)  # type: ignore[arg-type]
+    assert ok and via == "mention"
 
 
 def test_merge_reply_block() -> None:
@@ -73,6 +142,10 @@ def test_format_block() -> None:
 
 def main() -> int:
     test_wake_mention_only()
+    test_wake_ignores_mentions_metadata_without_content_token()
+    test_wake_ignores_reply_author_ping_to_bot()
+    test_wake_reply_to_bot_with_extra_explicit_mention()
+    test_wake_reply_to_someone_else_with_maestro_mention()
     test_merge_reply_block()
     test_format_block()
     print("ok")

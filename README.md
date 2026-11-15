@@ -62,6 +62,7 @@ Same thread: read a log here, execute there, return one answer.
 | `/help` | Short guide |
 | `/ping` | Latency check |
 | `/list_projects` `[host]` | Catalogued projects |
+| `/list_skills` `[group]` | Maestro skills & tools (`tools` · `hyperframes` · `docs` · `ops` · `policy`) |
 | `/ca` | One-shot cursor-agent (always Auto) |
 | `/ca_persist` | Thread + resumable Cursor / agent-local chat |
 | `/ca_model` | Inside persist thread: set model (`[Cursor]` / `[Ollama]`) |

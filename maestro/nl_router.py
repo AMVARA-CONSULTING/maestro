@@ -29,6 +29,7 @@ NL_ALLOWED_COMMANDS: frozenset[str] = frozenset(
         "ca_persist",
         "ca_usage",
         "list_projects",
+        "list_skills",
         "restart_maestro",
     }
 )
@@ -89,6 +90,11 @@ def _validate_args(command: str, args: Any) -> dict[str, Any]:
         if host is None or (isinstance(host, str) and not host.strip()):
             return {"host": "all"}
         return {"host": _as_nonempty_str(host, "host").casefold()}
+    if command == "list_skills":
+        group = args.get("group")
+        if group is None or (isinstance(group, str) and not group.strip()):
+            return {"group": "all"}
+        return {"group": _as_nonempty_str(group, "group").casefold()}
     if command == "ca":
         return {"text": _as_nonempty_str(args.get("text"), "text")}
     if command == "ca_persist":
@@ -172,6 +178,19 @@ def try_fast_route(user_text: str) -> NLInvoke | None:
         "llista projectes",
     }:
         return NLInvoke(command="list_projects", args={"host": "all"})
+    if t in {
+        "list_skills",
+        "/list_skills",
+        "list skills",
+        "skills",
+        "list tools",
+        "tools",
+        "lista skills",
+        "lista herramientas",
+        "llista skills",
+        "habilidades",
+    }:
+        return NLInvoke(command="list_skills", args={"group": "all"})
 
     if t in {
         "/restart_maestro",

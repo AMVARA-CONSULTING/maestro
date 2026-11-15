@@ -32,6 +32,7 @@ from maestro.catalog import (
     load_catalog_index,
     read_context_markdown,
 )
+from maestro.skills_catalog import format_list_skills
 from maestro.cursor_agent import (
     AgentCancelled,
     AgentProcSlot,
@@ -137,7 +138,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 **What** — Discord ultra-orchestrator. Runs **cursor-agent** / **agent-local** on lu-zero against a multi-host catalog (remote work via SSH). Ollama models via `/ca_model`. Persist threads keep one agent session.
 
 **Quick start**
-1. `/list_projects` — hosts & projects
+1. `/list_projects` — hosts & projects · `/list_skills` — tools & skills
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
@@ -146,6 +147,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 **Commands**
 • `/help` — This guide · `/ping` — latency
 • `/list_projects` `[host]` — catalog (`all` or omit = every host)
+• `/list_skills` `[group]` — Maestro skills/tools (`all` · `tools` · `hyperframes` · `docs` · `ops` · `policy`)
 • `/ca` `text` — one-shot (no thread; **Stop** on busy status; always **Auto**)
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
@@ -490,6 +492,7 @@ def _looks_like_maestro_product(text: str) -> bool:
         "/ca_model",
         "/stop_ca",
         "/list_projects",
+        "/list_skills",
         "cursor-agent",
         "ca_persist",
     )
@@ -1199,6 +1202,37 @@ class MaestroBot(discord.Client):
             filt = host.value if host is not None else "all"
             body = format_list_projects(bot.catalog, host_filter=filt)
             await interaction.response.send_message(body[:_DISCORD_MSG_MAX], ephemeral=False)
+
+        skill_group_choices = [
+            app_commands.Choice(name="all", value="all"),
+            app_commands.Choice(name="tools", value="tools"),
+            app_commands.Choice(name="hyperframes", value="hyperframes"),
+            app_commands.Choice(name="docs", value="docs"),
+            app_commands.Choice(name="ops", value="ops"),
+            app_commands.Choice(name="policy", value="policy"),
+            app_commands.Choice(name="other", value="other"),
+        ]
+
+        @self.tree.command(
+            name="list_skills",
+            description="List Maestro skills/tools (brag, archify, humanizer, …)",
+        )
+        @app_commands.describe(group="Filter group (omit = all)")
+        @app_commands.choices(group=skill_group_choices)
+        async def list_skills_cmd(
+            interaction: discord.Interaction,
+            group: app_commands.Choice[str] | None = None,
+        ) -> None:
+            if not bot._is_allowed(interaction.user.id):
+                await interaction.response.send_message(_DENY, ephemeral=True)
+                return
+            filt = group.value if group is not None else "all"
+            skills_dir = bot.settings.repo_root / ".cursor" / "skills"
+            body = format_list_skills(skills_dir, group=filt)
+            chunks = chunk_discord(body, limit=_DISCORD_MSG_MAX)
+            await interaction.response.send_message(chunks[0], ephemeral=False)
+            for part in chunks[1:]:
+                await interaction.followup.send(part)
 
         @self.tree.command(
             name="ca",
@@ -3551,6 +3585,10 @@ class MaestroBot(discord.Client):
                 await _nl_edit_or_reply(
                     message, status_msg, "Running **`/list_projects`**…"
                 )
+            elif inv.command == "list_skills":
+                await _nl_edit_or_reply(
+                    message, status_msg, "Running **`/list_skills`**…"
+                )
             elif inv.command == "restart_maestro":
                 await _nl_edit_or_reply(
                     message, status_msg, "Running **`/restart_maestro`**…"
@@ -3606,6 +3644,12 @@ class MaestroBot(discord.Client):
         if cmd == "list_projects":
             host = str(args.get("host") or "all").strip() or "all"
             body = format_list_projects(self.catalog, host_filter=host)
+            await _reply_chunked(message, body, edit_first=status_message)
+            return
+        if cmd == "list_skills":
+            group = str(args.get("group") or "all").strip() or "all"
+            skills_dir = self.settings.repo_root / ".cursor" / "skills"
+            body = format_list_skills(skills_dir, group=group)
             await _reply_chunked(message, body, edit_first=status_message)
             return
         if cmd == "ca_persist":

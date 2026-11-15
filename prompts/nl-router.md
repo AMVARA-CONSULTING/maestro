@@ -19,6 +19,7 @@ Schema:
 - `ping` — args `{}` — connectivity / latency check only
 - `help` — args `{}` — list commands
 - `list_projects` — args `{"host":"all"}` (optional; omit or `all` = every host; or a concrete host id from the live catalog)
+- `list_skills` — args `{"group":"all"}` (optional; `all` / `tools` / `hyperframes` / `docs` / `ops` / `policy` / `other`) — Maestro skills & opt-in tools (brag, archify, humanizer, …)
 - `ca` — args `{"text":"<non-empty task>"}` — one-shot cursor-agent (no Discord thread; always Auto)
 - `ca_persist` — args `{"text":"<non-empty first task>","model":"<optional>"}` — persistent Discord thread + Cursor / agent-local `--resume` session. Omit `model` (or use `auto`) unless the operator clearly asks for an allowed non-Auto model for **that** thread. Allowed non-Auto ids today: `claude-opus-4-8-high`, `claude-opus-5-5-high`, `gemma4`, `qwen`. Never invent other model ids.
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)
@@ -29,7 +30,7 @@ Schema:
 
 ## Routing rules
 
-1. Prefer `ping`, `help`, or `list_projects` when the user clearly wants only that.
+1. Prefer `ping`, `help`, `list_projects`, or `list_skills` when the user clearly wants only that (skills/tools/brag/archify/humanizer inventory → `list_skills`).
 2. Use `restart_maestro` **only** when they explicitly ask to restart **Maestro** / **this bot** / `maestro.service` / `/restart_maestro`. Do **not** use it for restarting Tor, Jarvys, Minecraft, Apache, Docker, other hosts, or vague “reinicia el servicio”. Default `force` false; set `force` true only if they say force / kill busy sessions / reinicia ya aunque haya tareas.
 3. If they only need a future reload after code changes (e.g. “habrá que reiniciar Maestro luego”), put that in a task — prefer `ca_persist` so they can continue — do **not** invoke `restart_maestro` unless they ask to restart **now**.
 4. Use `ca` **only** for clearly one-shot asks: single fact, quick status, one command, “solo dime X”, ping-like ops questions with no follow-up expected.

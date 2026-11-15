@@ -38,7 +38,9 @@ When the operator names **code-task**, Superpowers (harvest only), `/code-task`,
 
 When the operator names **impeccable** / `/impeccable`: read `.cursor/skills/impeccable/SKILL.md` (markdown playbooks under `/root/outils/impeccable`). No npm, no engine, no hooks. When they name **ui-ux-pro-max** / **pro max**: read `.cursor/skills/ui-ux-pro-max/SKILL.md` (CSV lookup only). Impeccable owns process. Same gate as Archify / Brag / Humanizer / code-task.
 
-When the operator names **octopus** / **Octopus Skill** / “Activa Octopus Skill” / Helio-3 outreach agenda: read `.cursor/skills/octopus/SKILL.md` (`disable-model-invocation`). Agenda under `data/octopus/agenda.json`. Legacy alias: `helio-outreach`. Draft ≠ send. No auto-mail. Do not load for normal Helio coding or fleet ops.
+When the operator names **octopus** / **Octopus Skill** / “Activa Octopus Skill” / Helio-3 outreach agenda: read `.cursor/skills/octopus/SKILL.md` (`disable-model-invocation`). Two registers under `data/octopus/`: `agenda.json` (dev / Mad Octopus) and `creators.json` (YouTubers / TikTok / publishers / press). Legacy alias: `helio-outreach`. Draft ≠ send. No auto-mail. Do not load for normal Helio coding or fleet ops.
+
+When the operator names **Weekly** / **Activa Weekly** / horas semanales / Yoel time backfill: read `.cursor/skills/weekly/SKILL.md` (`disable-model-invocation`). Plan A KEEP/DROP then SQL as Yoel only. Not MaestroBot time API.
 
 ### Cursor modes (Discord /ca)
 

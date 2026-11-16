@@ -38,6 +38,9 @@ _DOC_CONTENT_TYPES = {
     "application/xml",
     "application/x-yaml",
     "application/yaml",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/x-zip",
     "text/plain",
     "text/markdown",
     "text/csv",
@@ -50,6 +53,7 @@ _DOC_CONTENT_TYPES = {
 }
 _DOC_SUFFIXES = {
     ".pdf",
+    ".zip",
     ".log",
     ".txt",
     ".md",
@@ -124,7 +128,7 @@ def is_image_attachment(att: discord.Attachment) -> bool:
 
 
 def is_document_attachment(att: discord.Attachment) -> bool:
-    """PDF, logs, and other text-like files (not images)."""
+    """PDF, ZIP, logs, and other text-like files (not images)."""
     if is_image_attachment(att):
         return False
     ct = (att.content_type or "").strip().casefold()
@@ -184,7 +188,7 @@ def format_attached_files_block(saved: list[SavedAttachment]) -> str:
         "### Attached files",
         "",
         "Local files on the Maestro host. Use the Read tool on these paths "
-        "(images, PDFs, logs, and text).",
+        "(images, PDFs, ZIPs, logs, and text).",
         "",
     ]
     for item in saved:

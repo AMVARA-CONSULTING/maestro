@@ -1,0 +1,56 @@
+---
+description: Live DocumentRoot paths need deploy auth; use worktree until authorized
+alwaysApply: true
+---
+
+# Maestro: live DocumentRoot vs edit vs deploy
+
+When the bound project path is (or resolves to) a **live web DocumentRoot**, writing files there **is a production deploy**. Edit and deploy are not the same permission.
+
+## Detect live DocumentRoot
+
+Treat the project as `live_docroot` if any of these hold:
+
+1. Catalog field `deploy_mode` is `live_docroot`.
+2. Project CONTEXT / preferences say Apache (or the web server) **serves that folder live** / path **is the DocumentRoot** / **no vault mirror**.
+3. On the project host, the project path equals an Apache `DocumentRoot` (check the relevant vhost under `sites-enabled` / equivalent).
+
+Examples on lu-zero: `/var/www/ldeluipy.es`, many `/var/www/*.ldeluipy.es` docroots. Not every `/srv/...` tree is live-docroot (some use build/stage pipelines).
+
+## Hard stops (no deploy)
+
+Do **not** modify live DocumentRoot files when the operator prompt (or attached brief) specifies any of:
+
+- read-only / ASK MODE / inspection-only
+- no deploy / do not deploy / sin desplegar
+- review only / audit only (unless they also give explicit deploy auth)
+
+In those cases: inspect, propose a patch/diff, stop. No writes to the live path.
+
+## When deploy is allowed
+
+Writing to a live DocumentRoot is allowed only with **explicit** or **unequivocal** authorization, for example:
+
+- Explicit: “autorizo deploy”, “despliega al docroot”, “publica en vivo”, “deploy to production”.
+- Unequivocal for that live site: clear order to change the live site now (“haz los cambios en ldeluipy.es / en el docroot / en producción”) **and** no hard stop above.
+
+“Implement”, “fix”, or “improve SEO” alone is **not** deploy authorization on `live_docroot` projects.
+
+Commit remains separate: only when Luipy asks (existing git rules).
+
+## Default workflow (no deploy auth yet)
+
+1. Inspect production **read-only**.
+2. Create an isolated **git worktree** (or equivalent non-served workspace) from the project repo.
+3. Implement and verify there.
+4. Show the diff / plan on Discord.
+5. Ask for deploy authorization if not already given.
+6. Only then apply to the live DocumentRoot and re-verify live URLs.
+
+Prefer one worktree per task; remove it when done. Do not invent extra staging infrastructure.
+
+## Scope
+
+- Applies to Maestro `/ca` agents and product coding (including `code-task`) on catalog web paths.
+- Does **not** replace project-specific deploy playbooks (e.g. Serra Docker) when those already define stage→prod.
+- Do not duplicate this policy in per-site rule essays; point here or set `deploy_mode: live_docroot` in catalog/CONTEXT.

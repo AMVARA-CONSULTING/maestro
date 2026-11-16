@@ -35,18 +35,32 @@ Do **not** use this skill for:
 If both ops and code appear, do the ops path first without this loop. Switch
 here only for the coding slice.
 
+## Live DocumentRoot (deploy gate)
+
+If the project is a **live DocumentRoot** (see rule
+`.cursor/rules/maestro-live-docroot-deploy.mdc`): writing the served path
+**is deploy**. Do not treat “implement” as deploy auth.
+
+- Hard stops in the prompt (read-only / no deploy / review only) → patch in a
+  **git worktree** (or non-served workspace), show the diff, do not write live.
+- Deploy to the live path only with **explicit or unequivocal** authorization
+  from that rule.
+- Commit stays separate (only if Luipy asks).
+
 ## Loop (keep it short)
 
 1. **Spec (few lines).** What changes, which repo/path/host, what "done" means.
    If the ask is already that specific, do not interrogate. If scope is wide,
    ask **one** clarifying question or state the smallest slice you will do.
 2. **Plan.** 3-8 bullets. Each bullet: file path(s) + what you will change +
-   how you will check it. No essay. No worktree unless Luipy asks.
+   how you will check it. No essay. On `live_docroot` without deploy auth,
+   plan the worktree path first.
 3. **Implement** the smallest change that matches the spec. Follow project
-   `AGENTS.md` / `.cursor/` / catalog CONTEXT over this skill.
+   `AGENTS.md` / `.cursor/` / catalog CONTEXT over this skill. On
+   `live_docroot` without deploy auth, implement in the worktree only.
 4. **Verify before done.** Run the check you named. Examples:
    - tests / linter the repo already uses
-   - `curl` or browser flow for a web change
+   - `curl` or browser flow for a web change (live only after deploy auth)
    - HyperFrames `check` / Typst `validate_pdf_text.py` when those skills apply
    - Helio3: exercise the page or game path you touched
    If the check fails, fix or say it failed. Do not claim success.
@@ -63,7 +77,8 @@ here only for the coding slice.
 
 Normal Maestro git rules: commit only if Luipy asks (except Maestro shipping
 per `maestro-version-bump.mdc`). Identity `Luipy56` per command. No
-`--force` / worktree ceremony from Superpowers.
+`--force`. Worktrees are allowed when required by
+`maestro-live-docroot-deploy.mdc` (not Superpowers ceremony).
 
 ## Anti-patterns
 

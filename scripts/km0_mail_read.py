@@ -2,6 +2,7 @@
 """On-demand KM0 mailbox tool for Maestro (doveadm/sendmail over ssh amvara10).
 
 Default mailbox: luipy@ldeluipy.es (aliases support@ / forwarded@ / info@ land there).
+Live stack (2026-11 cutover): Mailcow at /opt/mailcow-dockerized on amvara10.
 No secrets printed. Send only via explicit `send` with --yes (operator confirmed).
 """
 
@@ -25,7 +26,10 @@ from pathlib import Path
 DEFAULT_USER = "luipy@ldeluipy.es"
 DEFAULT_MAILBOX = "INBOX"
 SSH_HOST = os.environ.get("KM0_MAIL_SSH", "amvara10")
-COMPOSE_DIR = os.environ.get("KM0_MAIL_DIR", "/opt/km0-mail")
+# Post-Mailcow defaults (override with KM0_MAIL_* if needed).
+COMPOSE_DIR = os.environ.get("KM0_MAIL_DIR", "/opt/mailcow-dockerized")
+DOVECOT_SERVICE = os.environ.get("KM0_MAIL_DOVECOT_SERVICE", "dovecot-mailcow")
+POSTFIX_SERVICE = os.environ.get("KM0_MAIL_POSTFIX_SERVICE", "postfix-mailcow")
 ENV_PATH = Path("/root/bots/maestro/.env")
 
 # Expand later via KM0_MAIL_READ_USERS=a@x,b@y in .env
@@ -78,11 +82,12 @@ def require_user(user: str) -> str:
 
 
 def doveadm(args: list[str], *, timeout: int = 120) -> str:
-    """Run doveadm inside km0-mail dovecot container via ssh."""
+    """Run doveadm inside Mailcow dovecot-mailcow via ssh."""
     inner = " ".join(shlex.quote(a) for a in ["doveadm", *args])
     remote = (
         f"cd {shlex.quote(COMPOSE_DIR)} && "
-        f"docker compose exec -T dovecot sh -c {shlex.quote(inner)}"
+        f"docker compose exec -T {shlex.quote(DOVECOT_SERVICE)} "
+        f"sh -c {shlex.quote(inner)}"
     )
     cmd = ["ssh", SSH_HOST, remote]
     try:
@@ -557,11 +562,11 @@ def postfix_send(
 ) -> str:
     if not recipients:
         raise SystemExit("no recipients")
-    # Pipe RFC822 into postfix sendmail on amvara10 (mynetworks).
+    # Pipe RFC822 into Mailcow postfix-mailcow sendmail on amvara10.
     recip = " ".join(shlex.quote(r) for r in recipients)
     remote = (
         f"cd {shlex.quote(COMPOSE_DIR)} && "
-        f"docker compose exec -T postfix "
+        f"docker compose exec -T {shlex.quote(POSTFIX_SERVICE)} "
         f"sendmail -i -f {shlex.quote(envelope_from)} -- {recip}"
     )
     cmd = ["ssh", SSH_HOST, remote]

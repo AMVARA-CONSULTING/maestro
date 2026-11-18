@@ -51,13 +51,11 @@ from maestro.debate import (
     build_debate_brief_prompt,
     cleanup_debate_workspace,
     debate_brief_is_actionable,
-    debate_focus_from_nl,
     encode_debate_job,
     extract_constraints_hint,
     extract_plan_from_brief,
     format_final_debate_reply,
     is_status_like_bot_message,
-    looks_like_debate_cue,
     parse_debate_job,
     parse_debate_verdict,
     build_debate_apply_prompt,
@@ -155,7 +153,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
-• `/debate` `[focus]` — **inside** persist thread: Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
+• `/debate` `[focus]` — **inside** persist thread only (slash; no NL): Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
@@ -3455,7 +3453,6 @@ class MaestroBot(discord.Client):
                     self._touch_thread_activity(message.channel.id)
                     return
                 text = strip_bot_mention(raw, me.id)
-                operator_plain = text
                 files = list_allowed_attachments(message)
                 has_ref = (
                     message.reference is not None
@@ -3489,11 +3486,9 @@ class MaestroBot(discord.Client):
                     return
                 self._track_mentioned_issues(message.channel.id, text)
                 self._touch_thread_activity(message.channel.id)
-                job = text
-                if looks_like_debate_cue(operator_plain):
-                    job = encode_debate_job(debate_focus_from_nl(operator_plain))
+                # Debate is slash-only (`/debate`). NL never enqueues a debate job.
                 status, pos = await self.thread_queues.enqueue(
-                    message.channel.id, job
+                    message.channel.id, text
                 )
                 if status == "started":
                     return

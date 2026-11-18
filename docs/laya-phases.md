@@ -26,7 +26,7 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 * Strict role: senior plan refiner + **web research** (docs, best practices). No fleet SSH / Discord / secrets.
 * Same loop: scrubbed bundle → `{verdict: needs_work|ok, critique, maestro_prompt}` → debate-only reviser chat → TTL **3**.
 * The reviser chat is created for that debate and dropped when the debate ends. It is never the persist `--resume` id, so a later debate in the same thread does not inherit the previous topic.
-* **Triggers (persist thread only):** slash **`/debate`** (optional focus text) and/or explicit NL cue; optional strict Laya `debate` detect; fail-open to primary Cursor.
+* **Triggers (persist thread only):** Discord slash **`/debate`** (optional focus text). **No NL trigger** (Maestro runtime; Laya does not start debate).
 * **Final reply:** Maestro posts decisions + **changes to the current idea/plan** (not a raw peer transcript).
 * **Peer injection (locked):** Maestro first drafts an **English topic brief** on the persist chat (`prompts/debate-brief.md` + Discord excerpts); preflight requires an actionable `## Current plan`. Peer workspace = **tmp dir only**; inject brief + plan (+ optional `/debate` focus); **unrestricted web**; scrubbed bundle; JSON verdict out. No project tree, no secrets, no full Discord dump.
 * **Busy:** queue `/debate` (do not reject). **Mid-loop UI:** status only (`peer 1/3` …); final reply = decisions + plan deltas.

@@ -90,9 +90,10 @@ def parse_debate_job(text: str) -> str | None:
 
 
 def looks_like_debate_cue(text: str) -> bool:
-    """True when in-thread NL clearly asks to run the debate loop.
+    """Legacy NL cue detector (unused). Debate is slash ``/debate`` only.
 
-    Mentions of ``/debate`` mid-sentence (complaints/audit) must NOT match.
+    Kept for unit tests / possible future re-enable. Mentions of ``/debate``
+    mid-sentence must NOT match.
     """
     t = _MENTION_RE.sub("", (text or "").strip()).casefold().strip()
     if not t:

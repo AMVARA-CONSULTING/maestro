@@ -18,6 +18,9 @@ from maestro.debate import (
     parse_debate_job,
     parse_debate_verdict,
     build_debate_apply_prompt,
+    build_debate_brief_prompt,
+    debate_brief_is_actionable,
+    extract_plan_from_brief,
     prepare_debate_apply_workspace,
     prepare_debate_workspace,
     write_debate_round_files,
@@ -31,9 +34,15 @@ def main() -> int:
     assert parse_debate_job(encode_debate_job("focus")) == "focus"
     assert parse_debate_job("normal task") is None
     assert looks_like_debate_cue("debátelo con ChatGPT")
+    assert looks_like_debate_cue("/debate focus on rollback")
     assert looks_like_debate_cue("debate this plan please")
     assert not looks_like_debate_cue("qué versión tiene gitlab?")
+    assert not looks_like_debate_cue(
+        "Creo que el /debate no ha funcionado bien, El workflow debería ser…"
+    )
     assert is_status_like_bot_message("**Busy** · running resume…")
+    assert is_status_like_bot_message("**Debate** · started · peer `gpt-5.6-sol`")
+    assert is_status_like_bot_message("**Debate finished** · peer rounds 3/3")
     assert not is_status_like_bot_message(
         "**Maestro /persist** · lu-zero · gitlab · cursor-agent\n\n# Plan\nDo X"
     )
@@ -41,6 +50,38 @@ def main() -> int:
         "**Maestro /persist** · x · exit 0\n\n# Plan\nHello"
     )
     assert body.startswith("# Plan")
+
+    brief = (
+        "## Topic\nMailcow migration.\n\n"
+        "## Goal\nMove mail to Mailcow.\n\n"
+        "## Current plan\n"
+        "1. Inventory mailboxes on amvara10.\n"
+        "2. Stand up Mailcow in parallel.\n"
+        "3. Cut over DNS after dry-run.\n"
+        "4. Keep Keycloak clients aligned.\n\n"
+        "## Constraints\nNo production cutover without confirm.\n\n"
+        "## Decisions so far\nReuse Mailcow; do not invent a GUI.\n\n"
+        "## Open questions\nNone.\n\n"
+        "## Out of scope\nNew SSO realm.\n\n"
+        "## Operator focus\nnone\n"
+    )
+    plan = extract_plan_from_brief(brief)
+    assert "Inventory mailboxes" in plan
+    assert debate_brief_is_actionable(plan)
+    assert not debate_brief_is_actionable(
+        "BLOCKED: no actionable plan yet.\nNeed objective."
+    )
+    assert not debate_brief_is_actionable("**Debate** · started · peer x")
+
+    prompt = build_debate_brief_prompt(
+        prompts_dir=ROOT / "prompts",
+        catalog_hint="km0-web @ amvara10",
+        focus="stress DNS cutover",
+        excerpts="Luipy: prepare mailcow plan",
+    )
+    assert "English" in prompt or "english" in prompt.casefold()
+    assert "stress DNS cutover" in prompt
+    assert "km0-web @ amvara10" in prompt
 
     v = parse_debate_verdict(
         '```json\n{"verdict":"needs_work","critique":"Add rollback",'
@@ -66,19 +107,21 @@ def main() -> int:
             operator_constraints="Confirm before restart",
             thread_digest="digest",
             prior_critiques=[],
+            topic_brief=brief,
         )
         assert "Test" in (ws / "plan_current.md").read_text()
+        assert "Mailcow migration" in (ws / "INPUT.md").read_text()
         apply_ws = prepare_debate_apply_workspace(ws)
         assert (apply_ws / "AGENTS.md").is_file()
-        prompt = build_debate_apply_prompt(
+        apply_prompt = build_debate_apply_prompt(
             plan="# Plan\nTopic B only",
             feedback="Add a rollback step",
         )
-        assert "Topic B only" in prompt
-        assert "rollback" in prompt
-        assert "not the persist thread" in prompt.casefold()
-        assert "this persist session" not in prompt.casefold()
-        assert "earlier debate" in prompt
+        assert "Topic B only" in apply_prompt
+        assert "rollback" in apply_prompt
+        assert "not the persist thread" in apply_prompt.casefold()
+        assert "this persist session" not in apply_prompt.casefold()
+        assert "earlier debate" in apply_prompt
         cleanup_debate_workspace(ws)
         assert not ws.exists()
 

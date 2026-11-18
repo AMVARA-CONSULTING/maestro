@@ -48,10 +48,13 @@ from maestro.cursor_agent import (
 from maestro.debate import (
     SESSION_CONTEXT as DEBATE_SESSION_CONTEXT,
     USER_REQUEST as DEBATE_USER_REQUEST,
+    build_debate_brief_prompt,
     cleanup_debate_workspace,
+    debate_brief_is_actionable,
     debate_focus_from_nl,
     encode_debate_job,
     extract_constraints_hint,
+    extract_plan_from_brief,
     format_final_debate_reply,
     is_status_like_bot_message,
     looks_like_debate_cue,
@@ -152,7 +155,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
-• `/debate` `[focus]` — **inside** persist thread: ephemeral peer (`gpt-5.6-sol`) debates the latest Maestro plan (queue if busy; TTL 3)
+• `/debate` `[focus]` — **inside** persist thread: Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
@@ -1287,7 +1290,7 @@ class MaestroBot(discord.Client):
             description="Debate the current plan with an ephemeral Cursor peer (persist thread)",
         )
         @app_commands.describe(
-            focus="Optional focus / brief (default: debate the latest Maestro plan)",
+            focus="Optional focus for the peer (Maestro still drafts the English brief)",
         )
         async def debate_cmd(
             interaction: discord.Interaction,
@@ -2507,6 +2510,36 @@ class MaestroBot(discord.Client):
             logger.warning("debate plan history failed: %s", e)
         return None
 
+    async def _collect_debate_excerpts(
+        self, channel: discord.Thread, *, limit: int = 40
+    ) -> str:
+        """Recent non-status Discord lines for the brief prompt (not the plan source)."""
+        lines: list[str] = []
+        try:
+            async for msg in channel.history(limit=limit, oldest_first=False):
+                content = (msg.content or "").strip()
+                if not content:
+                    if msg.attachments:
+                        names = ", ".join(
+                            a.filename or "file" for a in msg.attachments[:5]
+                        )
+                        content = f"[attachment(s): {names}]"
+                    else:
+                        continue
+                if msg.author.bot and is_status_like_bot_message(content):
+                    continue
+                body = strip_maestro_header(content) if msg.author.bot else content
+                if not body.strip():
+                    continue
+                who = "Maestro" if msg.author.bot else "Luipy"
+                lines.append(f"{who}: {body.strip()[:900]}")
+                if len(lines) >= 24:
+                    break
+        except discord.HTTPException as e:
+            logger.warning("debate excerpts fetch failed: %s", e)
+        lines.reverse()
+        return "\n".join(lines)
+
     async def _run_debate_loop(
         self,
         *,
@@ -2518,21 +2551,12 @@ class MaestroBot(discord.Client):
         send_extra: Callable[[str], Awaitable[None]],
         proc_slot: AgentProcSlot,
     ) -> None:
-        """Ephemeral peer TTL loop. Plan edits stay in a debate-only chat."""
+        """Brief (persist Maestro) → ephemeral peer TTL loop → debate-only apply."""
         _ = send_extra  # peer critiques stay internal; primary fixes are silent
         max_rounds = int(self.settings.debate_max_rounds)
         peer_model = (self.settings.debate_cursor_model or "gpt-5.6-sol").strip()
         timeout_s = float(self.settings.debate_timeout_s)
         secrets = self._secret_literals()
-
-        plan = await self._fetch_last_maestro_plan(channel)
-        if not plan:
-            await set_status(
-                "**Debate** · no Maestro plan message found. "
-                "Ask Maestro for a plan first, then `/debate`.",
-                reliable=True,
-            )
-            return
 
         project = self.catalog.get(rec.project_id)
         if project is not None:
@@ -2542,8 +2566,82 @@ class MaestroBot(discord.Client):
             )
         else:
             catalog_hint = f"`{rec.project_id}`"
-        constraints = extract_constraints_hint(plan)
-        digest = f"Persist thread debating plan for `{rec.project_id}`."
+
+        primary_model = resolve_cursor_model(
+            rec.cursor_model or CURSOR_MODEL_AUTO
+        )
+        await set_status("**Debate** · drafting English brief…")
+        excerpts = await self._collect_debate_excerpts(channel)
+        brief_prompt = build_debate_brief_prompt(
+            prompts_dir=self.settings.prompts_dir,
+            catalog_hint=catalog_hint,
+            focus=focus or "",
+            excerpts=excerpts,
+        )
+        workspace = Path(rec.workspace)
+        if not workspace.is_dir():
+            workspace = self.settings.workspace
+        try:
+            if primary_model.is_ollama:
+                ok, detail = await self._ensure_ollama_for_ca()
+                if not ok:
+                    await set_status(
+                        f"**Debate** · brief aborted · Ollama unavailable: {detail}",
+                        reliable=True,
+                    )
+                    return
+            brief_result = await call_cursor_agent_session(
+                bin_path=self.settings.cursor_agent_bin,
+                workspace=workspace,
+                prompt_path=None,
+                state_dir=self.settings.state_dir,
+                user_request=brief_prompt,
+                model=(
+                    primary_model.cli_model
+                    if primary_model.is_ollama
+                    else CURSOR_MODEL_AUTO
+                ),
+                session_context=None,
+                timeout_seconds=min(timeout_s, 300.0),
+                resume_chat_id=rec.cursor_chat_id,
+                inject_prompt_template=False,
+                proc_slot=proc_slot,
+                soft_wall=False,
+                backend=primary_model.backend,
+                agent_local_bin=self.settings.agent_local_bin,
+                ollama_base_url=self.settings.ollama_base_url,
+                ollama_api_key=self.settings.ollama_api_key,
+                cli_mode="ask",
+            )
+        except AgentCancelled:
+            raise
+        except Exception:
+            logger.exception("debate brief failed thread=%s", thread_id)
+            await set_status(
+                "**Debate** · brief failed. Try again or ask Maestro for a plan first.",
+                reliable=True,
+            )
+            return
+
+        topic_brief = strip_maestro_header(
+            brief_result.discord_text(secret_literals=secrets) or ""
+        ).strip()
+        plan = extract_plan_from_brief(topic_brief)
+        if not debate_brief_is_actionable(plan):
+            await set_status(
+                "**Debate** · aborted · no actionable plan in the brief. "
+                "Ask Maestro for a concrete plan, then `/debate` again.",
+                reliable=True,
+            )
+            return
+
+        constraints = extract_constraints_hint(topic_brief) or extract_constraints_hint(
+            plan
+        )
+        digest = (
+            f"Persist thread `{rec.cursor_chat_id[:8]}` · "
+            f"catalog `{rec.project_id}` · Maestro-authored English brief."
+        )
 
         templates = self.settings.prompts_dir / "debate-peer"
         tmp: Path | None = None
@@ -2558,9 +2656,6 @@ class MaestroBot(discord.Client):
                 thread_id=thread_id,
             )
             apply_ws = prepare_debate_apply_workspace(tmp)
-            primary_model = resolve_cursor_model(
-                rec.cursor_model or CURSOR_MODEL_AUTO
-            )
 
             for n in range(1, max_rounds + 1):
                 rounds_used = n
@@ -2576,6 +2671,7 @@ class MaestroBot(discord.Client):
                     thread_digest=digest,
                     prior_critiques=prior,
                     secret_literals=secrets,
+                    topic_brief=topic_brief,
                 )
                 peer = await call_cursor_agent_session(
                     bin_path=self.settings.cursor_agent_bin,

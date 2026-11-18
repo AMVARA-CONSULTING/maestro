@@ -28,7 +28,7 @@ Former plan used a direct OpenAI ChatGPT API key. **New plan:**
 * The reviser chat is created for that debate and dropped when the debate ends. It is never the persist `--resume` id, so a later debate in the same thread does not inherit the previous topic.
 * **Triggers (persist thread only):** slash **`/debate`** (optional focus text) and/or explicit NL cue; optional strict Laya `debate` detect; fail-open to primary Cursor.
 * **Final reply:** Maestro posts decisions + **changes to the current idea/plan** (not a raw peer transcript).
-* **Peer injection (locked):** workspace = **tmp dir only**; plan = **latest Maestro/agent message** (+ `/debate` focus; skip the trigger); **unrestricted web**; scrubbed bundle; JSON verdict out. No project tree, no secrets, no full Discord dump.
+* **Peer injection (locked):** Maestro first drafts an **English topic brief** on the persist chat (`prompts/debate-brief.md` + Discord excerpts); preflight requires an actionable `## Current plan`. Peer workspace = **tmp dir only**; inject brief + plan (+ optional `/debate` focus); **unrestricted web**; scrubbed bundle; JSON verdict out. No project tree, no secrets, no full Discord dump.
 * **Busy:** queue `/debate` (do not reject). **Mid-loop UI:** status only (`peer 1/3` …); final reply = decisions + plan deltas.
 
 ## Phase 2 gates (live)
@@ -54,8 +54,9 @@ Transport: `ssh amvara8` + curl to `http://127.0.0.1:11435/api/decide` (optional
 
 ## Archify / site
 
-- Archify: `docs/archify/maestro-runtime-laya-chatgpt.architecture.*`
-- Public page: `https://ldeluipy.es/maestro/` (includes Laya+ChatGPT diagram)
+- Archify: `docs/archify/maestro-runtime-laya-chatgpt.architecture.*` (filename legacy; node = **debate peer** 2nd cursor-agent, not ChatGPT API)
+- Also: `maestro-runtime.architecture.*`, `maestro-fleet.architecture.*` (fleet includes CMDIP via amvara8 / howtocmdip)
+- Public page: `https://ldeluipy.es/maestro/`
 
 ## Wake next
 

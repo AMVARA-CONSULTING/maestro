@@ -29,6 +29,8 @@ _STATUS_SKIP_PREFIXES = (
     "**error**",
     "**soft wall**",
     "**attachment**",
+    "**attachments**",
+    "**debate**",  # started / finished / queued / failed
     "**debate finished**",
     "maestro consultando",
     "laya ",
@@ -36,11 +38,14 @@ _STATUS_SKIP_PREFIXES = (
     "**debate peer",
     "running **`/",
     "could not",
+    "**queue",
 )
 
 SESSION_CONTEXT = (
     "You are Maestro's ephemeral debate peer only. "
     "Read AGENTS.md, .cursor/rules/debate-peer.mdc, INPUT.md, and plan_current.md. "
+    "INPUT.md holds the English topic brief Maestro wrote for you; "
+    "plan_current.md is the plan under debate (may be revised across rounds). "
     "Use web research as needed. Do not use fleet SSH. Do not edit any catalog project. "
     "Output exactly one JSON object as specified in AGENTS.md. No markdown fences."
 )
@@ -51,6 +56,12 @@ USER_REQUEST = (
     "Reply with exactly one JSON object (verdict, critique, maestro_prompt, "
     "decisions, deltas). No markdown fences."
 )
+
+_PLAN_SECTION_RE = re.compile(
+    r"(?ims)^##\s*Current plan\s*\n(.*?)(?=^##\s|\Z)"
+)
+
+_MENTION_RE = re.compile(r"^<@!?\d+>\s*")
 
 
 @dataclass(frozen=True)
@@ -79,29 +90,37 @@ def parse_debate_job(text: str) -> str | None:
 
 
 def looks_like_debate_cue(text: str) -> bool:
-    """True when in-thread NL clearly asks to run the debate loop."""
-    t = (text or "").casefold().strip()
+    """True when in-thread NL clearly asks to run the debate loop.
+
+    Mentions of ``/debate`` mid-sentence (complaints/audit) must NOT match.
+    """
+    t = _MENTION_RE.sub("", (text or "").strip()).casefold().strip()
     if not t:
         return False
-    cues = (
+    starts = (
+        "/debate",
         "debátelo",
         "debatelo",
-        "debátelo con",
-        "debate this",
-        "debate the plan",
-        "debate with",
-        "debate it",
-        "/debate",
         "haz un debate",
         "lanza un debate",
         "run a debate",
+        "debate this",
+        "debate the plan",
+        "debate it",
+        "debate with",
+        "acta debate",
+        "activa debate",
     )
-    return any(c in t for c in cues)
+    if any(t.startswith(s) for s in starts):
+        return True
+    if t in {"debate", "debátelo", "debatelo"}:
+        return True
+    return False
 
 
 def debate_focus_from_nl(text: str) -> str:
     """Strip common debate cue phrases; remainder is optional focus."""
-    raw = (text or "").strip()
+    raw = _MENTION_RE.sub("", (text or "").strip()).strip()
     t = raw
     for prefix in (
         "/debate",
@@ -117,6 +136,7 @@ def debate_focus_from_nl(text: str) -> str:
         "haz un debate",
         "lanza un debate",
         "run a debate",
+        "activa debate",
     ):
         if t.casefold().startswith(prefix):
             t = t[len(prefix) :].strip(" \t:-,.")
@@ -152,6 +172,67 @@ def strip_maestro_header(content: str) -> str:
             i += 1
         return "\n".join(lines[i:]).strip()
     return (content or "").strip()
+
+
+def load_debate_brief_template(prompts_dir: Path) -> str:
+    path = prompts_dir / "debate-brief.md"
+    if path.is_file():
+        return path.read_text(encoding="utf-8")
+    return (
+        "Write an English debate brief with sections "
+        "Topic, Goal, Current plan, Constraints, Decisions so far, "
+        "Open questions, Out of scope, Operator focus.\n"
+        "Catalog: {{catalog_hint}}\n"
+        "Focus: {{focus}}\n"
+        "Excerpts:\n{{excerpts}}\n"
+    )
+
+
+def build_debate_brief_prompt(
+    *,
+    prompts_dir: Path,
+    catalog_hint: str,
+    focus: str,
+    excerpts: str,
+) -> str:
+    """Fill prompts/debate-brief.md for the persist-chat brief turn."""
+    tmpl = load_debate_brief_template(prompts_dir)
+    return (
+        tmpl.replace("{{catalog_hint}}", (catalog_hint or "_(unbound)_").strip())
+        .replace("{{focus}}", (focus or "none").strip() or "none")
+        .replace(
+            "{{excerpts}}",
+            (excerpts or "_(none collected)_").strip() or "_(none collected)_",
+        )
+    )
+
+
+def extract_plan_from_brief(brief: str) -> str:
+    """Pull the ## Current plan section; else the whole brief."""
+    text = strip_maestro_header(brief or "").strip()
+    if not text:
+        return ""
+    m = _PLAN_SECTION_RE.search(text)
+    if m:
+        return m.group(1).strip()
+    return text
+
+
+def debate_brief_is_actionable(plan: str) -> bool:
+    """Preflight: peer must not launch on empty / blocked / status-only plans."""
+    p = (plan or "").strip()
+    if not p:
+        return False
+    low = p.casefold()
+    if low.startswith("**debate**"):
+        return False
+    if "blocked: no actionable plan" in low:
+        return False
+    if low in {"_(empty plan)_", "none", "n/a", "none yet."}:
+        return False
+    if len(p) < 80:
+        return False
+    return True
 
 
 def parse_debate_verdict(stdout: str) -> DebateVerdict | None:
@@ -325,6 +406,7 @@ def write_debate_round_files(
     thread_digest: str,
     prior_critiques: list[str],
     secret_literals: list[str] | None = None,
+    topic_brief: str = "",
 ) -> None:
     """Rewrite plan_current.md + INPUT.md for this peer round (scrubbed)."""
     plan = sanitize_for_discord(
@@ -351,6 +433,9 @@ def write_debate_round_files(
     hint = sanitize_for_discord(
         catalog_hint or "", secret_literals=secret_literals
     ).strip() or "_(unbound)_"
+    brief = sanitize_for_discord(
+        topic_brief or "", secret_literals=secret_literals
+    ).strip() or "_(no Maestro brief)_"
 
     input_md = f"""# Debate round input (scrubbed)
 
@@ -360,6 +445,15 @@ def write_debate_round_files(
 - trigger: `/debate`
 - catalog_hint: {hint}
 - focus: {focus_s}
+
+## Your role
+
+You are the ephemeral debate peer. Maestro already prepared an English topic brief
+for you. Critique and refine the plan; do not re-ask for Discord history.
+
+## Topic brief (English, authored by Maestro)
+
+{brief}
 
 ## Operator constraints (non-secret)
 
@@ -371,7 +465,7 @@ def write_debate_round_files(
 
 ## Plan
 
-See `plan_current.md` (latest Maestro message).
+See `plan_current.md` (Current plan extracted from the brief; may be revised across rounds).
 
 ## Prior critiques
 

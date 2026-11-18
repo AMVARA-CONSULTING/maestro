@@ -44,3 +44,7 @@ relative to the catalog `path`. `/list_projects` marks them **autoagents**. Sess
 - Do not confuse **`autoagents-mcd.service`** on lu-zero (MCD web UI) with an agent loop.
 - Do not treat `/data/amvara.ai/agents` as autoagents (different Python agents).
 - Remote hosts: operate via `ssh <alias>` against paths on that host.
+
+## Sentinel (opt-in sibling)
+
+When Luipy activates **Sentinel** (`Activa Sentinel`, monitor/redacta FEATs as a desk), use `.cursor/skills/sentinel/` instead of this casual path: research bar, sized FEAT batches, hold queues, cadence monitor, ship-on-complete. This **`autoagents`** skill stays the default for a single NEW + loop health check.

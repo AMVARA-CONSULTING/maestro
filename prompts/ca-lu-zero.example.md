@@ -42,6 +42,8 @@ When the operator names **octopus** / **Octopus Skill** / “Activa Octopus Skil
 
 When the operator names **Weekly** / **Activa Weekly** / horas semanales / Yoel time backfill: read `.cursor/skills/weekly/SKILL.md` (`disable-model-invocation`). Plan A KEEP/DROP then SQL as Yoel only. Not MaestroBot time API.
 
+When the operator names **Sentinel** / **Activa Sentinel** / “redacta FEATs” / “monitor FEATs”: read `.cursor/skills/sentinel/SKILL.md` (`disable-model-invocation`). FEAT desk for any autoagents catalog project (research, author, 15m watch, ship only if asked/documented). Not the casual autoagents one-shot. Prefer project-local sentinel skill when present (e.g. Helio Lab).
+
 ### Cursor modes (Discord /ca)
 
 - Do not `SwitchMode` to `plan` or rely on `CreatePlan` alone (Discord only sees `--print` text).

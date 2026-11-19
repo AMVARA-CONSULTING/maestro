@@ -7,8 +7,8 @@ description: >-
   per host.   Phase 1 detect only; confirm before apply; confirm before
   restart/rebuild; after rebuild verify healthy; if compose/yaml image tags
   must change, confirm before commit+push — ticket not done until that lands.
-  Never reboot lu-zero. Use whenever the ask is a fleet CVE / Heise security
-  check — naming Fleet CVE is optional.
+  Never reboot or shut down any host. Use whenever the ask is a fleet CVE /
+  Heise security check — naming Fleet CVE is optional.
 disable-model-invocation: true
 ---
 
@@ -54,7 +54,7 @@ Ask Luipy which hosts/children to patch. On confirm only:
 
 - `apt-get install --only-upgrade …` / vendor package install
 - pull/retag base images, update Dockerfiles, etc. as documented on the child
-- no host reboot in this phase unless Luipy explicitly includes it here
+- **never** host reboot / shutdown (any host)
 
 Verify installed package/image versions after apply.
 
@@ -63,10 +63,11 @@ Verify installed package/image versions after apply.
 Ask again (can be the same message as phase 2 if Luipy already authorized both).
 On confirm only:
 
-- reload/restart services (`apache2`, `php-fpm`, …)
+- reload/restart **services** (`apache2`, `php-fpm`, …)
 - `compose up -d --build` / redeploy site containers
-- kernel **reboot** only when Luipy names that host (never reboot `lu-zero`
-  from Maestro)
+- If a **host** reboot is still required (e.g. kernel): document it on the child
+  as **operator-only** and stop. Do **not** run `reboot` / `shutdown` /
+  `poweroff` on any host (rule `maestro-no-host-reboot`).
 
 Then **verify healthy** before calling the surface done:
 
@@ -119,8 +120,8 @@ Parent   Stamp      Topic
 
 Subject: `[AMVARA] …` (or `[CMDIP]` / fitting tag). Body:
 
-- Summary, fleet risk, policy (confirm before phase 2/3; `lu-zero` rule)
-- Host roll-up: surface · current · **Action** (phase 2/3 or `No action`)
+- Summary, fleet risk, policy (confirm before phase 2/3/4; never host reboot)
+- Host roll-up: surface · current · **Action** (phase 2/3/4 or `No action`)
 - References (Heise / vendor / CVE)
 
 ### Children
@@ -141,10 +142,11 @@ h2. Verify after (healthy + running version; git SHA/tag if phase 4)
 
 ## Hard gates
 
-1. **Confirm before phase 2** (apply), **before phase 3** (restart/rebuild), and
-   **before phase 4** (commit + push of YAML/pin changes).
-2. **`lu-zero`:** never reboot the host from Maestro. `/restart_maestro` is bot
-   only.
+1. **Confirm before phase 2** (apply), **before phase 3** (service/container
+   restart/rebuild), and **before phase 4** (commit + push of YAML/pin changes).
+2. **Never reboot or shut down any host** (absolute). Kernel needs → tell Luipy
+   to reboot manually; Maestro does not. `/restart_maestro` is bot-only and
+   Luipy-only.
 3. Prefer vendor packages / official image tags. No source DIY unless ordered.
 4. Protect end-user data. No secrets on Discord.
 5. **Done means durable:** if a compose/YAML image pin must change, the ticket
@@ -212,7 +214,7 @@ Short:
 - Solving a child after rebuild without a **healthy** check
 - Solving a child while compose/YAML still pins the old image (phase 4 unfinished)
 - Commit/push of pin changes without operator confirm
-- Rebooting `lu-zero` / any host without a named order
+- Rebooting or shutting down **any** host (forbidden even if asked)
 - Leaving the only “what to do” text in Discord
 
 ## Related

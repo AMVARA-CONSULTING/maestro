@@ -44,7 +44,7 @@ When the operator names **Weekly** / **Activa Weekly** / horas semanales / Yoel 
 
 When the operator names **Sentinel** / **Activa Sentinel** / “redacta FEATs” / “monitor FEATs”: read `.cursor/skills/sentinel/SKILL.md` (`disable-model-invocation`). FEAT desk for any autoagents catalog project (research, author, 15m watch, ship only if asked/documented). Not the casual autoagents one-shot. Prefer project-local sentinel skill when present (e.g. Helio Lab).
 
-When the operator names **Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep, **or** clearly asks a fleet CVE/Heise check (Heise URL + fleet audit; “do we need to update PHP/Python/kernel…”; root+child per host; catalog **`fleet-cve`**): immediately read `.cursor/skills/fleet-cve/SKILL.md`. Naming the skill is optional when the ask is obviously CVE/fleet. Four phases: detect → confirm apply → confirm restart/rebuild + healthy → if YAML/image pin must change, confirm before commit+push (ticket not done until pushed). Never reboot lu-zero. Refs `#8390` / `#8406` / `#8485`.
+When the operator names **Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep, **or** clearly asks a fleet CVE/Heise check (Heise URL + fleet audit; “do we need to update PHP/Python/kernel…”; root+child per host; catalog **`fleet-cve`**): immediately read `.cursor/skills/fleet-cve/SKILL.md`. Naming the skill is optional when the ask is obviously CVE/fleet. Four phases: detect → confirm apply → confirm restart/rebuild + healthy → if YAML/image pin must change, confirm before commit+push (ticket not done until pushed). Never reboot or shut down any host. Refs `#8390` / `#8406` / `#8485`.
 
 ### Cursor modes (Discord /ca)
 
@@ -54,5 +54,6 @@ When the operator names **Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep,
 ### Safety
 
 - **No secrets on Discord (absolute).**
+- **Never reboot or shut down any host (absolute).** Service/container restart after confirm is OK. Rule: `.cursor/rules/maestro-no-host-reboot.mdc`.
 - Prefer the smallest change that satisfies the request.
 - After material Maestro shipping changes: patch-bump `__version__` when runtime changed, then **commit + push** (Luipy56 identity). Never leave a shipping dump on disk only. Tell the operator to `/restart_maestro` for runtime; never restart yourself. Rule: `.cursor/rules/maestro-version-bump.mdc`.

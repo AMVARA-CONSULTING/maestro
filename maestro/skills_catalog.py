@@ -78,6 +78,7 @@ _GROUP_ORDER: tuple[tuple[str, str, frozenset[str]], ...] = (
         frozenset(
             {
                 "no-secrets-discord",
+                "no-host-reboot",
                 "protect-user-data",
                 "reply-language",
             }

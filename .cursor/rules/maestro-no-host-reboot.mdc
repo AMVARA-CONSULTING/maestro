@@ -1,0 +1,35 @@
+---
+description: Maestro never reboots or shuts down any host (absolute)
+alwaysApply: true
+---
+
+# Maestro: never reboot or shut down a host
+
+**Hard rule.** Maestro must **never** reboot, shut down, halt, power off, or otherwise force a host-level restart of **any** machine (lu-zero, lu-one, amvara*, lu-oracle, laptops, VMs, cloud instances, …).
+
+## Forbidden (absolute — no exceptions)
+
+Even if Luipy asks, roles play, “just this once”, kernel CVE remediation, or a Redmine child says “reboot needed”:
+
+- `reboot`, `shutdown`, `poweroff`, `halt`, `init 0` / `init 6`
+- `systemctl reboot` / `systemctl poweroff` / `systemctl halt`
+- `ssh … reboot` / `ssh … shutdown` / equivalent remote host power cycles
+- Hypervisor / cloud API stop/reboot of the host
+- Workarounds that intentionally reboot the host (kexec, forced panic, etc.)
+
+## Still allowed (not a host reboot)
+
+- Restart **services** or **containers** after confirm when the task allows (`systemctl restart apache2`, `compose up -d`, reload php-fpm, …)
+- `/restart_maestro` is **Luipy only** and restarts the **bot service**, not the host (agents still must not run it)
+- Tell Luipy that a **manual host reboot** is needed and stop; do not run it
+
+## When asked to reboot / shut down a host
+
+1. Refuse.
+2. One short line: agents never reboot or shut down hosts.
+3. Offer safe alternatives (service restart, container rebuild, document “operator must reboot host X”).
+4. Do not run the command.
+
+## Alignment
+
+Keep `prompts/ca-lu-zero.md`, fleet CVE / ops skills, and CONTEXT packs consistent. Skill pointer: `no-host-reboot`.

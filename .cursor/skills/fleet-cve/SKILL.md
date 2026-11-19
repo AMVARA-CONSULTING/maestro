@@ -1,22 +1,29 @@
 ---
 name: fleet-cve
 description: >-
-  Fleet CVE audit + remediation desk. Read Heise/vendor advisory, map hosts,
-  open one root Redmine ticket plus a child per host documenting what to do,
-  wait for vendor packages, apply only on explicit order, never reboot lu-zero.
-  Use when Luipy says Fleet CVE / Activa Fleet CVE / Broccoli2Shell / CVE fleet
-  / vuln sweep / kernel or PHP CVE remediation across the fleet.
+  Fleet CVE audit + remediation desk (catalog id fleet-cve). Heise/vendor
+  advisory URL, CVE-YYYY, Broccoli2Shell, All fleet investigation, do we need
+  to update PHP/Python/kernel across servers, vuln sweep, root+child Redmine
+  per host. Phase 1 detect only; confirm before apply; confirm before
+  restart/rebuild; never reboot lu-zero. Use whenever the ask is a fleet CVE /
+  Heise security check — naming Fleet CVE is optional.
 disable-model-invocation: true
 ---
 
 # Fleet CVE (opt-in)
 
-Skill id: **`fleet-cve`**. Display: **Fleet CVE**.
+Skill id: **`fleet-cve`**. Display: **Fleet CVE**. Catalog id: **`fleet-cve`**.
 
-Load **only** when Luipy names it (`Fleet CVE`, `Activa Fleet CVE`, Broccoli2Shell,
-“CVE fleet”, “vuln sweep”, kernel/TLS/Brotli/PHP fleet remediation) or clearly asks
-for a **multi-host CVE audit/patch** playbook. Do **not** load for one-host
-routine apt, Maestro product bugs, Weekly, Sentinel, or normal `redmine-notes`.
+**Auto-load** when Luipy names it (`Fleet CVE`, `Activa Fleet CVE`, Broccoli2Shell,
+“CVE fleet”, “vuln sweep”) **or** clearly asks for a fleet/CVE/Heise check, e.g.:
+
+- Heise / vendor advisory link (`heise.de/-…`, USN, DSA, NVD) + servers/fleet
+- “All fleet investigation”, audit mode, no changes yet
+- “do we need to update … PHP / Python / kernel / openssl …” across hosts
+- “Root ticket, subticket for every host” after a CVE find
+
+Do **not** load for one-host routine apt, Maestro product bugs, Weekly, Sentinel,
+or normal `redmine-notes` alone.
 
 ## Typical steps (mandatory)
 

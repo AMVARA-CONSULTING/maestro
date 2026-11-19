@@ -44,7 +44,7 @@ When the operator names **Weekly** / **Activa Weekly** / horas semanales / Yoel 
 
 When the operator names **Sentinel** / **Activa Sentinel** / “redacta FEATs” / “monitor FEATs”: read `.cursor/skills/sentinel/SKILL.md` (`disable-model-invocation`). FEAT desk for any autoagents catalog project (research, author, 15m watch, ship only if asked/documented). Not the casual autoagents one-shot. Prefer project-local sentinel skill when present (e.g. Helio Lab).
 
-When the operator names **Fleet CVE** / **Activa Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep: read `.cursor/skills/fleet-cve/SKILL.md` (`disable-model-invocation`). Multi-host CVE audit + vendor-gated remediation; never reboot lu-zero without order. Refs `#8390` / `#8406`.
+When the operator names **Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep, **or** clearly asks a fleet CVE/Heise check (Heise URL + fleet audit; “do we need to update PHP/Python/kernel…”; root+child per host; catalog **`fleet-cve`**): immediately read `.cursor/skills/fleet-cve/SKILL.md`. Naming the skill is optional when the ask is obviously CVE/fleet. Three phases; confirm before apply and before restart; never reboot lu-zero. Refs `#8390` / `#8406` / `#8485`.
 
 ### Cursor modes (Discord /ca)
 

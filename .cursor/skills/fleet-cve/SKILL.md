@@ -4,11 +4,14 @@ description: >-
   Fleet CVE audit + remediation desk (catalog id fleet-cve). Heise/vendor
   advisory URL, CVE-YYYY, Broccoli2Shell, All fleet investigation, do we need
   to update PHP/Python/kernel across servers, vuln sweep, root+child Redmine
-  per host. Phase 1 detect only; confirm before apply; confirm before
-  restart/rebuild; never reboot lu-zero. Use whenever the ask is a fleet CVE /
-  Heise security check — naming Fleet CVE is optional.
+  per host.   Phase 1 detect only; confirm before apply; confirm before
+  restart/rebuild; after rebuild verify healthy; if compose/yaml image tags
+  must change, confirm before commit+push — ticket not done until that lands.
+  Never reboot lu-zero. Use whenever the ask is a fleet CVE / Heise security
+  check — naming Fleet CVE is optional.
 disable-model-invocation: true
 ---
+
 
 # Fleet CVE (opt-in)
 
@@ -27,8 +30,8 @@ or normal `redmine-notes` alone.
 
 ## Typical steps (mandatory)
 
-Three phases. **Phase 1 runs without apply.** **Ask Luipy before phase 2 and
-before phase 3.**
+Four phases. **Phase 1 runs without apply.** **Ask Luipy before phase 2, before
+phase 3, and before any git commit/push (phase 4).**
 
 ### Phase 1 — Detect + find patches (read-only)
 
@@ -38,6 +41,8 @@ language runtimes, compose services):
 1. What is vulnerable (version / image tag / package).
 2. What patch exists (vendor package, official image tag, USN/DSA, upstream).
 3. What each surface needs (apt upgrade, image rebuild, wait vendor, no action).
+4. Whether compose / Dockerfile / deploy **YAML** (or equivalent) pins an image
+   tag that must change after the fix.
 
 Then open the Redmine tree (below) so the map is durable — not only Discord.
 
@@ -53,7 +58,7 @@ Ask Luipy which hosts/children to patch. On confirm only:
 
 Verify installed package/image versions after apply.
 
-### Phase 3 — Restart / rebuild projects (confirm first)
+### Phase 3 — Restart / rebuild + health check (confirm first)
 
 Ask again (can be the same message as phase 2 if Luipy already authorized both).
 On confirm only:
@@ -63,12 +68,33 @@ On confirm only:
 - kernel **reboot** only when Luipy names that host (never reboot `lu-zero`
   from Maestro)
 
-Verify the **running** process/image/kernel, not only what sits on disk.
+Then **verify healthy** before calling the surface done:
+
+- container/service **healthy** / up (`compose ps`, healthchecks, systemd)
+- **running** process/image/kernel matches the patched version (not only disk)
+- quick smoke for the project if it has a known URL/port check
+
+Do **not** mark the child Solved if health fails or the runtime is still old.
+
+### Phase 4 — Pin YAML / git ship (confirm before commit+push)
+
+**Always** review whether the fix must land in git (compose YAML image tag,
+Dockerfile `FROM`, helm values, deploy manifest, etc.).
+
+- If **no** pin change is needed: say so on the child and close.
+- If **yes**: draft the diff, show it, and **ask Luipy before commit and before
+  push**. On confirm only: commit + push on the project repo (project identity /
+  rules; never invent remotes).
+
+**A child (and the parent roll-up for that host) is not finished** until phase 4
+is done when a YAML/pin change was required — including the push. Rebuild alone
+is not enough.
 
 ```
 Phase 1  detect + patches + Redmine tree     no confirm needed (read-only)
 Phase 2  apply patches                       CONFIRM per host / batch
-Phase 3  restart / rebuild projects          CONFIRM per host / batch
+Phase 3  restart / rebuild + health check    CONFIRM per host / batch
+Phase 4  YAML pin + commit + push (if any)   CONFIRM before commit/push
 ```
 
 ## Redmine tree (how Maestro documents phase 1)
@@ -108,18 +134,21 @@ Subject: `[AMVARA] …` (or `[CMDIP]` / fitting tag). Body:
 ```
 h2. Goal
 h2. Current (host / project / docker)
-h2. Need to — phase 2 (patch) and phase 3 (restart/rebuild) or "No action"
+h2. Need to — phase 2 (patch), phase 3 (restart/rebuild + healthy), phase 4 (YAML pin commit/push) or "No action"
 h2. Blocked on (vendor / image tag / operator confirm) — if any
-h2. Verify after
+h2. Verify after (healthy + running version; git SHA/tag if phase 4)
 ```
 
 ## Hard gates
 
-1. **Confirm before phase 2** (apply) and **before phase 3** (restart/rebuild).
+1. **Confirm before phase 2** (apply), **before phase 3** (restart/rebuild), and
+   **before phase 4** (commit + push of YAML/pin changes).
 2. **`lu-zero`:** never reboot the host from Maestro. `/restart_maestro` is bot
    only.
 3. Prefer vendor packages / official image tags. No source DIY unless ordered.
 4. Protect end-user data. No secrets on Discord.
+5. **Done means durable:** if a compose/YAML image pin must change, the ticket
+   stays open until that change is committed **and** pushed (after confirm).
 
 ## Phase details
 
@@ -138,13 +167,17 @@ Examples: `php -v`, `libbrotli1`, `uname -r`, image tags,
 
 Discord report: monospace columns or bullets (**no** pipe tables).
 
-### Phase 2 / 3 execution
+### Phase 2 / 3 / 4 execution
 
 - Work **one child (or named batch)** after confirm.
 - If patch is missing: mitigate only if useful and confirmed; keep child open /
   Sleep until vendor lands.
-- Mark child Solved only when Need to is done (or no-action accepted).
-- Disk upgraded but process still old → phase 3 still open (or say so).
+- After rebuild: run health/smoke; fail → keep child open.
+- Always ask: does compose/YAML (or Dockerfile pin) need a new image tag?
+- Mark child Solved only when Need to is done **including** phase 4 push when
+  required (or no-action / no-pin accepted).
+- Disk upgraded but process still old → phase 3 still open.
+- Rebuild healthy but YAML still pins the vulnerable tag → phase 4 still open.
 
 ### Park / recheck
 
@@ -170,12 +203,15 @@ Short:
 
 ## Anti-patterns
 
-- Jumping to phase 2/3 without confirm
+- Jumping to phase 2/3/4 without confirm
 - Detecting only host packages and skipping project/Docker layers
 - Root ticket only, no per-host children
-- Children without a documented Need to (phase 2 + phase 3)
+- Children without a documented Need to (phase 2 + 3 + 4)
 - Skipping *no action* hosts (hides coverage gaps)
 - Solving a child while runtime is still vulnerable (phase 3 unfinished)
+- Solving a child after rebuild without a **healthy** check
+- Solving a child while compose/YAML still pins the old image (phase 4 unfinished)
+- Commit/push of pin changes without operator confirm
 - Rebooting `lu-zero` / any host without a named order
 - Leaving the only “what to do” text in Discord
 

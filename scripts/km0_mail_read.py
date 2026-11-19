@@ -586,6 +586,66 @@ def postfix_send(
     return (proc.stdout or b"").decode("utf-8", errors="replace").strip()
 
 
+DEFAULT_SENT_MAILBOX = os.environ.get("KM0_MAIL_SENT_MAILBOX", "Sent")
+
+
+def imap_save_sent(
+    *,
+    user: str,
+    raw_message: bytes,
+    mailbox: str = DEFAULT_SENT_MAILBOX,
+    timeout: int = 120,
+) -> None:
+    """IMAP APPEND a copy into Sent. Never SMTP — avoids duplicate delivery."""
+    user = require_user(user)
+    remote = (
+        f"cd {shlex.quote(COMPOSE_DIR)} && "
+        f"docker compose exec -T {shlex.quote(DOVECOT_SERVICE)} "
+        f"doveadm save -u {shlex.quote(user)} -m {shlex.quote(mailbox)}"
+    )
+    cmd = ["ssh", SSH_HOST, remote]
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=raw_message,
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise SystemExit(f"doveadm save (Sent) timed out after {timeout}s") from exc
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or b"").decode("utf-8", errors="replace")
+        raise SystemExit(f"doveadm save Sent failed ({proc.returncode}): {err[:500]}")
+    # Mark Seen so Sent does not look like unread inbound.
+    msgid = ""
+    try:
+        parsed = email.message_from_bytes(raw_message, policy=email.policy.default)
+        msgid = (parsed.get("Message-ID") or "").strip()
+    except Exception:
+        msgid = ""
+    if msgid:
+        try:
+            doveadm(
+                [
+                    "flags",
+                    "add",
+                    "-u",
+                    user,
+                    "\\Seen",
+                    "mailbox",
+                    mailbox,
+                    "header",
+                    "message-id",
+                    msgid,
+                ],
+                timeout=timeout,
+            )
+        except SystemExit:
+            # Copy is already in Sent; Seen is best-effort.
+            pass
+
+
 def cmd_send(args: argparse.Namespace) -> int:
     """Send mail. Requires --yes after explicit Luipy confirmation."""
     if not args.yes:
@@ -617,8 +677,13 @@ def cmd_send(args: argparse.Namespace) -> int:
         subject=subject,
         body=body,
     )
+    # SMTP recipients = To+Cc only. Never add the mailbox itself (no self-dup).
     recipients = list(dict.fromkeys([*to_addrs, *cc_addrs]))
     postfix_send(envelope_from=mail_from, recipients=recipients, raw_message=raw)
+    saved_sent = False
+    if not getattr(args, "no_save_sent", False):
+        imap_save_sent(user=mail_from, raw_message=raw)
+        saved_sent = True
     result = {
         "ok": True,
         "from": mail_from,
@@ -626,13 +691,16 @@ def cmd_send(args: argparse.Namespace) -> int:
         "cc": cc_addrs,
         "subject": subject,
         "bytes": len(raw),
+        "saved_sent": saved_sent,
+        "sent_mailbox": DEFAULT_SENT_MAILBOX if saved_sent else None,
     }
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(
             f"sent from={mail_from} to={','.join(to_addrs)} "
-            f"cc={','.join(cc_addrs) or '-'} subject={subject!r} bytes={len(raw)}"
+            f"cc={','.join(cc_addrs) or '-'} subject={subject!r} bytes={len(raw)} "
+            f"saved_sent={'yes' if saved_sent else 'no'}"
         )
     return 0
 
@@ -745,6 +813,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help="confirm send (mandatory; no dry auto-send)",
+    )
+    s.add_argument(
+        "--no-save-sent",
+        action="store_true",
+        help="do not IMAP-APPEND a copy into Sent after SMTP (default: save)",
     )
     s.set_defaults(func=cmd_send)
 

@@ -89,8 +89,12 @@ Put `--box` / `--user` / `--json` **after** the subcommand (shared parent flags)
 | `send` | Outbound from allowlisted From; **requires `--yes`** |
 | `mailboxes` | Show allowlist + boxes |
 
-`send` injects via Postfix on amvara10 (`-f` = `--user`). Never call without
-Luipy’s explicit final text + send permission.
+`send` injects via Postfix on amvara10 (`-f` = `--user`). After a successful
+SMTP send it **IMAP-APPENDs the same RFC822 into `Sent`** (`doveadm save`) so
+SOGo/Mailcow “Enviados” shows it. That is **not** a second SMTP delivery (no
+self-Bcc, no duplicate to recipients). Opt out with `--no-save-sent`.
+
+Never call without Luipy’s explicit final text + send permission.
 
 `--json` available on list/search/get/last for machine-readable output.
 

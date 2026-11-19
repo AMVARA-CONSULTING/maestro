@@ -44,6 +44,8 @@ When the operator names **Weekly** / **Activa Weekly** / horas semanales / Yoel 
 
 When the operator names **Sentinel** / **Activa Sentinel** / “redacta FEATs” / “monitor FEATs”: read `.cursor/skills/sentinel/SKILL.md` (`disable-model-invocation`). FEAT desk for any autoagents catalog project (research, author, 15m watch, ship only if asked/documented). Not the casual autoagents one-shot. Prefer project-local sentinel skill when present (e.g. Helio Lab).
 
+When the operator names **Fleet CVE** / **Activa Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep: read `.cursor/skills/fleet-cve/SKILL.md` (`disable-model-invocation`). Multi-host CVE audit + vendor-gated remediation; never reboot lu-zero without order. Refs `#8390` / `#8406`.
+
 ### Cursor modes (Discord /ca)
 
 - Do not `SwitchMode` to `plan` or rely on `CreatePlan` alone (Discord only sees `--print` text).

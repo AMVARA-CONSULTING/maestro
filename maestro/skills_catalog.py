@@ -67,6 +67,8 @@ _GROUP_ORDER: tuple[tuple[str, str, frozenset[str]], ...] = (
                 "redmine-notes",
                 "weekly",
                 "autoagents",
+                "sentinel",
+                "fleet-cve",
             }
         ),
     ),

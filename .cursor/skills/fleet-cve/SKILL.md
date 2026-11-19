@@ -3,15 +3,13 @@ name: fleet-cve
 description: >-
   Fleet CVE audit + remediation desk (catalog id fleet-cve). Heise/vendor
   advisory URL, CVE-YYYY, Broccoli2Shell, All fleet investigation, do we need
-  to update PHP/Python/kernel across servers, vuln sweep, root+child Redmine
-  per host.   Phase 1 detect only; confirm before apply; confirm before
-  restart/rebuild; after rebuild verify healthy; if compose/yaml image tags
-  must change, confirm before commit+push — ticket not done until that lands.
+  to update PHP/Python/kernel across servers, vuln sweep. Phase 1 detect +
+  Discord report only — never create Redmine tickets without Luipy confirm;
+  then confirm before apply, restart/rebuild+healthy, and YAML commit+push.
   Never reboot or shut down any host. Use whenever the ask is a fleet CVE /
   Heise security check — naming Fleet CVE is optional.
 disable-model-invocation: true
 ---
-
 
 # Fleet CVE (opt-in)
 
@@ -30,10 +28,11 @@ or normal `redmine-notes` alone.
 
 ## Typical steps (mandatory)
 
-Four phases. **Phase 1 runs without apply.** **Ask Luipy before phase 2, before
-phase 3, and before any git commit/push (phase 4).**
+Five phases. **Phase 1 = investigate + Discord report only** (no tickets, no
+apply). **Ask Luipy before creating any Redmine issue**, before apply, before
+restart/rebuild, and before any git commit/push.
 
-### Phase 1 — Detect + find patches (read-only)
+### Phase 1 — Detect + Discord report (read-only, no tickets)
 
 Scan **host → projects → Docker/images** (and related runtimes: apt packages,
 language runtimes, compose services):
@@ -44,11 +43,20 @@ language runtimes, compose services):
 4. Whether compose / Dockerfile / deploy **YAML** (or equivalent) pins an image
    tag that must change after the fix.
 
-Then open the Redmine tree (below) so the map is durable — not only Discord.
+**Stop.** Post the full roll-up on Discord (proposed root + per-host Need to).
+Do **not** create Redmine tickets yet. Do **not** install, rebuild, or restart.
 
-**Stop.** Show the roll-up. Do **not** install, rebuild, or restart yet.
+Ask Luipy explicitly whether to open the Redmine tree (root + children).
 
-### Phase 2 — Apply patches (confirm first)
+### Phase 2 — Create Redmine tree (confirm first)
+
+Only after Luipy approves ticket creation: open the Redmine tree (below) so the
+map is durable. Same turn: close *no action* children Solved/Rejected as below.
+
+Do **not** invent tickets “for later” without that confirm — even if the Discord
+roll-up already lists every host.
+
+### Phase 3 — Apply patches (confirm first)
 
 Ask Luipy which hosts/children to patch. On confirm only:
 
@@ -58,9 +66,9 @@ Ask Luipy which hosts/children to patch. On confirm only:
 
 Verify installed package/image versions after apply.
 
-### Phase 3 — Restart / rebuild + health check (confirm first)
+### Phase 4 — Restart / rebuild + health check (confirm first)
 
-Ask again (can be the same message as phase 2 if Luipy already authorized both).
+Ask again (can be the same message as phase 3 if Luipy already authorized both).
 On confirm only:
 
 - reload/restart **services** (`apache2`, `php-fpm`, …)
@@ -77,7 +85,7 @@ Then **verify healthy** before calling the surface done:
 
 Do **not** mark the child Solved if health fails or the runtime is still old.
 
-### Phase 4 — Pin YAML / git ship (confirm before commit+push)
+### Phase 5 — Pin YAML / git ship (confirm before commit+push)
 
 **Always** review whether the fix must land in git (compose YAML image tag,
 Dockerfile `FROM`, helm values, deploy manifest, etc.).
@@ -87,27 +95,28 @@ Dockerfile `FROM`, helm values, deploy manifest, etc.).
   push**. On confirm only: commit + push on the project repo (project identity /
   rules; never invent remotes).
 
-**A child (and the parent roll-up for that host) is not finished** until phase 4
+**A child (and the parent roll-up for that host) is not finished** until phase 5
 is done when a YAML/pin change was required — including the push. Rebuild alone
 is not enough.
 
 ```
-Phase 1  detect + patches + Redmine tree     no confirm needed (read-only)
-Phase 2  apply patches                       CONFIRM per host / batch
-Phase 3  restart / rebuild + health check    CONFIRM per host / batch
-Phase 4  YAML pin + commit + push (if any)   CONFIRM before commit/push
+Phase 1  detect + Discord report             no tickets / no apply
+Phase 2  create Redmine root + children      CONFIRM before any new issue
+Phase 3  apply patches                       CONFIRM per host / batch
+Phase 4  restart / rebuild + health check    CONFIRM per host / batch
+Phase 5  YAML pin + commit + push (if any)   CONFIRM before commit/push
 ```
 
-## Redmine tree (how Maestro documents phase 1)
+## Redmine tree (phase 2 only — after confirm)
 
 Same shape as `#8485` (`db4d8ee3`), `#8390` (`d8c1dd70`), `#8406` (`78fcd4cc`):
 
 1. **Root ticket** — advisory, policy, full host roll-up (Action column = phase
-   2/3 Need to).
+   3/4/5 Need to).
 2. **One child per host** (or per distinct surface) — even *no action*.
 3. Each child documents Goal / Current / Need to / Blocked on / Verify after.
 
-Do **not** leave the only “what to do” text in Discord.
+After tickets exist, do **not** leave the only “what to do” text in Discord.
 
 ```
 Parent   Stamp      Topic
@@ -120,8 +129,8 @@ Parent   Stamp      Topic
 
 Subject: `[AMVARA] …` (or `[CMDIP]` / fitting tag). Body:
 
-- Summary, fleet risk, policy (confirm before phase 2/3/4; never host reboot)
-- Host roll-up: surface · current · **Action** (phase 2/3/4 or `No action`)
+- Summary, fleet risk, policy (confirm before phase 3/4/5; never host reboot)
+- Host roll-up: surface · current · **Action** (phase 3/4/5 or `No action`)
 - References (Heise / vendor / CVE)
 
 ### Children
@@ -135,15 +144,40 @@ Subject: `[AMVARA] …` (or `[CMDIP]` / fitting tag). Body:
 ```
 h2. Goal
 h2. Current (host / project / docker)
-h2. Need to — phase 2 (patch), phase 3 (restart/rebuild + healthy), phase 4 (YAML pin commit/push) or "No action"
+h2. Need to — phase 3 (patch), phase 4 (restart/rebuild + healthy), phase 5 (YAML pin commit/push) or "No action"
 h2. Blocked on (vendor / image tag / operator confirm) — if any
-h2. Verify after (healthy + running version; git SHA/tag if phase 4)
+h2. Verify after (healthy + running version; git SHA/tag if phase 5)
 ```
+
+### No-action / N/A children (mandatory close)
+
+Create the child for coverage **only in phase 2 after confirm**, then **close it
+in the same turn**. Do **not** leave *no action* children in **New/Neu** while
+the parent sits in Sleep or Solved.
+
+| Verdict | Redmine status | When |
+|---------|----------------|------|
+| No surface for this CVE on that host | **Solved/Gelöst** | Default. Need to = `No action — …`. Short journal: coverage recorded, no patch. |
+| Child opened by mistake / out of scope | **Rejected/Zurückgewiesen** | Rare. Note why it is not part of this tree. |
+| Wait for vendor / operator confirm | Keep **New** or **Sleep** on that child | Real work still pending — not “no action”. |
+
+Rules:
+
+1. *No action* = consciously finished for this advisory → **Solved**, not left New.
+2. Do **not** park the **parent** in Sleep while any child is still New solely
+   because it is no-action (that is an inconsistent tree — fix the children first).
+3. When **every** child is Solved (or Rejected), set the **parent** to
+   **Solved** (or Closed if the project uses Closed for done trees). Parent
+   **Sleep** only when at least one child still waits on vendor or operator
+   confirm for real phase 3/4/5 work.
+4. Optional: one collapse note on the parent listing no-action host ids closed
+   in batch (`#8502`–`#8508` style).
 
 ## Hard gates
 
-1. **Confirm before phase 2** (apply), **before phase 3** (service/container
-   restart/rebuild), and **before phase 4** (commit + push of YAML/pin changes).
+1. **Confirm before phase 2** (any new Redmine issue), **before phase 3**
+   (apply), **before phase 4** (service/container restart/rebuild), and
+   **before phase 5** (commit + push of YAML/pin changes).
 2. **Never reboot or shut down any host** (absolute). Kernel needs → tell Luipy
    to reboot manually; Maestro does not. `/restart_maestro` is bot-only and
    Luipy-only.
@@ -167,24 +201,29 @@ host packages / runtimes
 Examples: `php -v`, `libbrotli1`, `uname -r`, image tags,
 `apt-cache policy <pkg>`, compose service PHP/Node base. SSH read-only.
 
-Discord report: monospace columns or bullets (**no** pipe tables).
+Discord report: monospace columns or bullets (**no** pipe tables). End with an
+explicit ask: create Redmine root + children? **Yes/No**.
 
-### Phase 2 / 3 / 4 execution
+### Phase 3 / 4 / 5 execution
 
 - Work **one child (or named batch)** after confirm.
 - If patch is missing: mitigate only if useful and confirmed; keep child open /
   Sleep until vendor lands.
 - After rebuild: run health/smoke; fail → keep child open.
 - Always ask: does compose/YAML (or Dockerfile pin) need a new image tag?
-- Mark child Solved only when Need to is done **including** phase 4 push when
-  required (or no-action / no-pin accepted).
-- Disk upgraded but process still old → phase 3 still open.
-- Rebuild healthy but YAML still pins the vulnerable tag → phase 4 still open.
+- Mark child Solved only when Need to is done **including** phase 5 push when
+  required, **or** when Need to is *No action* (see No-action / N/A above).
+- Disk upgraded but process still old → phase 4 still open.
+- Rebuild healthy but YAML still pins the vulnerable tag → phase 5 still open.
 
 ### Park / recheck
 
-- Parent → Sleep when only vendor/operator waits remain.
-- Recheck vendors; update children; return to phase 2/3 only with new confirm.
+- Parent → **Sleep** only when ≥1 child still waits on vendor package / image
+  tag / operator confirm for real phase 3/4/5 work.
+- Parent → **Solved** when every child is Solved or Rejected (tree complete).
+- Never leave no-action children in New under a Sleeping/Solved parent.
+- Recheck vendors; update waiting children; return to phase 3/4 only with new
+  confirm.
 
 ## Redmine notes (MaestroBot)
 
@@ -197,25 +236,30 @@ Follow `.cursor/skills/redmine-notes/SKILL.md`:
 
 ## Discord report shape
 
-Short:
+**Phase 1 (before tickets):** full host roll-up + proposed Need to + ask to
+create Redmine tree.
 
-- Roll-up: patched / waiting / no-action / mitigated
-- Root `#id` + child `#ids` created or closed this turn
-- What still needs operator order
+**Later turns:** short roll-up (patched / waiting / no-action / mitigated),
+root `#id` + child `#ids` created or closed this turn, what still needs order.
 
 ## Anti-patterns
 
-- Jumping to phase 2/3/4 without confirm
+- Creating Redmine issues (root or children) without Luipy confirm
+- Jumping to phase 3/4/5 without confirm
 - Detecting only host packages and skipping project/Docker layers
-- Root ticket only, no per-host children
-- Children without a documented Need to (phase 2 + 3 + 4)
+- Root ticket only, no per-host children (once tickets are approved)
+- Children without a documented Need to (phase 3 + 4 + 5)
 - Skipping *no action* hosts (hides coverage gaps)
-- Solving a child while runtime is still vulnerable (phase 3 unfinished)
+- Leaving *no action* children in **New** under a Sleep/Solved parent
+  (inconsistent tree — close them Solved/Rejected same turn)
+- Parking parent in Sleep when the only open children are unfinished no-action
+  tickets
+- Solving a child while runtime is still vulnerable (phase 4 unfinished)
 - Solving a child after rebuild without a **healthy** check
-- Solving a child while compose/YAML still pins the old image (phase 4 unfinished)
+- Solving a child while compose/YAML still pins the old image (phase 5 unfinished)
 - Commit/push of pin changes without operator confirm
 - Rebooting or shutting down **any** host (forbidden even if asked)
-- Leaving the only “what to do” text in Discord
+- After tickets exist: leaving the only “what to do” text in Discord
 
 ## Related
 

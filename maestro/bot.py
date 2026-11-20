@@ -149,7 +149,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
 5. `/doc_and_thread_end` — doc check resume, then `/thread_end` clean:Yes
-6. Idle **≥7d** (daily sweep on persisted last activity) → auto `/thread_end`
+6. Idle **≥7d** (daily sweep on persisted last activity) → auto `/doc_and_thread_end` (stops if Cursor out of quota)
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
@@ -167,7 +167,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone / reply-author ping to Maestro does **not** wake; an explicit `@Maestro` in the text does (cited reply still injected when awake)
 
 **Also**
-• Persist idle TTL: **7d** default · daily restart-safe sweep on `last_activity_at` (override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
+• Persist idle TTL: **7d** default · daily restart-safe sweep → `/doc_and_thread_end` (abort sweep on Cursor quota; override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
 • Persist thread title: bound → `project · host · stamp`; unbound / soft-`maestro` → slug from first msg (new threads only)
 • Attachments (images, PDF, ZIP, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
@@ -643,16 +643,22 @@ class MaestroBot(discord.Client):
     def _on_thread_queue_idle(self, thread_id: int) -> None:
         self._touch_thread_activity(thread_id)
 
-    async def _close_idle_thread(self, thread_id: int, *, days: int) -> None:
+    async def _close_idle_thread(self, thread_id: int, *, days: int) -> str:
+        """Close one idle persist thread via ``/doc_and_thread_end``.
+
+        Returns: ``closed`` | ``skipped`` | ``failed`` | ``quota``.
+        On Cursor quota exhaustion during the doc resume, returns ``quota``
+        and does **not** force-close the thread.
+        """
         if self.sessions.get_active(thread_id) is None:
-            return
+            return "skipped"
         if self.thread_queues.is_busy(thread_id):
             logger.info(
                 "idle sweep skip busy thread=%s days=%s", thread_id, days
             )
-            return
+            return "skipped"
         logger.info(
-            "idle sweep close thread=%s days=%s → auto thread_end",
+            "idle sweep close thread=%s days=%s → auto /doc_and_thread_end",
             thread_id,
             days,
         )
@@ -665,42 +671,88 @@ class MaestroBot(discord.Client):
         if isinstance(channel, discord.Thread):
             try:
                 await channel.send(
-                    f"**Idle TTL** · {days}d with no activity · auto `/thread_end`…"
+                    f"**Idle TTL** · {days}d with no activity · "
+                    "auto `/doc_and_thread_end`…"
                 )
             except discord.HTTPException as e:
                 logger.warning(
                     "idle sweep notice failed thread=%s: %s", thread_id, e
                 )
-        try:
-            await self.end_persist_thread(
-                thread_id,
-                notify_channel=None,
-                post_redmine=True,
-                close_label="Session closed (idle TTL)",
+        if not hasattr(self, "_doc_end_outcomes"):
+            self._doc_end_outcomes: dict[int, str] = {}
+        self._doc_end_outcomes.pop(thread_id, None)
+        note = (
+            f"Idle TTL auto-close after {days}d with no activity. "
+            "Finish Redmine documentation / Solved status if needed, "
+            "then this thread will close."
+        )
+        job = encode_doc_thread_end_job(note)
+        status, _pos = await self.thread_queues.enqueue(thread_id, job)
+        if status == "full":
+            logger.warning(
+                "idle sweep queue full thread=%s — skip", thread_id
             )
-        except Exception:
-            logger.exception("idle sweep thread_end failed thread=%s", thread_id)
+            return "skipped"
+        # Wait for the doc resume (+ optional close) to finish.
+        while self.thread_queues.is_busy(thread_id):
+            await asyncio.sleep(1.0)
+        outcome = self._doc_end_outcomes.pop(thread_id, None)
+        if outcome == "quota":
+            return "quota"
+        if self.sessions.get_active(thread_id) is None:
+            return "closed"
+        logger.warning(
+            "idle sweep doc_and_thread_end did not close thread=%s "
+            "outcome=%s",
+            thread_id,
+            outcome or "unknown",
+        )
+        return "failed"
 
     async def _run_idle_sweep(self) -> int:
-        """Close active sessions idle ≥ configured days. Returns closed count."""
+        """Close idle sessions via ``/doc_and_thread_end``. Returns closed count.
+
+        Stops the whole sweep immediately if Cursor is out of quota (remaining
+        idle threads stay open).
+        """
         days = int(self.settings.thread_idle_ttl_days or 0)
         if days <= 0:
             return 0
         idle = self.sessions.list_idle_active(idle_days=days)
         closed = 0
+        aborted_quota = False
         for rec in idle:
             before = self.sessions.get_active(rec.thread_id)
             if before is None:
                 continue
-            await self._close_idle_thread(rec.thread_id, days=days)
-            if self.sessions.get_active(rec.thread_id) is None:
+            try:
+                outcome = await self._close_idle_thread(
+                    rec.thread_id, days=days
+                )
+            except Exception:
+                logger.exception(
+                    "idle sweep doc_and_thread_end failed thread=%s",
+                    rec.thread_id,
+                )
+                outcome = "failed"
+            if outcome == "quota":
+                aborted_quota = True
+                logger.error(
+                    "idle sweep aborted: Cursor quota exhausted at "
+                    "thread=%s (remaining idle threads left open)",
+                    rec.thread_id,
+                )
+                break
+            if outcome == "closed":
                 closed += 1
         if idle:
             logger.info(
-                "idle sweep done candidates=%s closed=%s days=%s",
+                "idle sweep done candidates=%s closed=%s days=%s "
+                "aborted_quota=%s",
                 len(idle),
                 closed,
                 days,
+                aborted_quota,
             )
         return closed
 
@@ -1452,11 +1504,11 @@ class MaestroBot(discord.Client):
         proc_slot: AgentProcSlot | None = None,
         outbound_dir: Path | None = None,
         model: str | None = None,
-    ) -> None:
+    ) -> CursorAgentResult | None:
         task = text.strip()
         if not task:
             await set_status("Provide a non-empty prompt / task.")
-            return
+            return None
 
         if workspace is None or project_id is None:
             # Fresh bind only (thread resume already passes project_id).
@@ -1470,7 +1522,7 @@ class MaestroBot(discord.Client):
                 )
             except FileNotFoundError as e:
                 await set_status(str(e))
-                return
+                return None
 
         assert workspace is not None and project_id is not None
 
@@ -1488,7 +1540,7 @@ class MaestroBot(discord.Client):
             ok, detail = await self._ensure_ollama_for_ca()
             if not ok:
                 await set_status(f"**Ollama unavailable**\n{detail}")
-                return
+                return None
 
         runner = "agent-local" if resolved.is_ollama else "cursor-agent"
         logger.info(
@@ -1526,7 +1578,7 @@ class MaestroBot(discord.Client):
             if not template.is_file():
                 await beat.stop()
                 await set_status(f"Prompt template missing: `{template}`")
-                return
+                return None
             project_path = str(project.path) if project is not None else str(workspace)
             prompt_path = write_rendered_prompt(
                 template,
@@ -1622,20 +1674,20 @@ class MaestroBot(discord.Client):
                 )
                 if persist or resume_chat_id:
                     raise
-                return
+                return None
             except TimeoutError as e:
                 await beat.stop()
                 await set_status(f"**Timed out**\n{e}")
                 if persist or resume_chat_id:
                     raise
-                return
+                return None
             except Exception as e:
                 logger.exception("/ca failed source=%s", source)
                 await beat.stop()
                 await set_status(f"**Error**\n{type(e).__name__}: {e}")
                 if persist or resume_chat_id:
                     raise
-                return
+                return None
         finally:
             await beat.stop()
             if prompt_path is not None:
@@ -1645,7 +1697,7 @@ class MaestroBot(discord.Client):
                     pass
 
         if result is None:
-            return
+            return None
 
         if not resolved.is_ollama:
             await self._maybe_alert_token_exhausted(
@@ -1763,6 +1815,7 @@ class MaestroBot(discord.Client):
             delivered,
             result.session_id,
         )
+        return result
 
     async def _send_outbound_files(
         self,
@@ -2401,7 +2454,7 @@ class MaestroBot(discord.Client):
         )
         ttl_days = int(self.settings.thread_idle_ttl_days or 0)
         ttl_note = (
-            f" Idle **≥{ttl_days}d** → daily auto `/thread_end`."
+            f" Idle **≥{ttl_days}d** → daily auto `/doc_and_thread_end`."
             if ttl_days > 0
             else ""
         )
@@ -2432,7 +2485,7 @@ class MaestroBot(discord.Client):
         if model_warning:
             ready_line += f"\n⚠ {model_warning}"
         ttl_ready = (
-            f" · idle **≥{ttl_days}d** → daily auto `/thread_end`"
+            f" · idle **≥{ttl_days}d** → daily auto `/doc_and_thread_end`"
             if ttl_days > 0
             else ""
         )
@@ -2970,8 +3023,10 @@ class MaestroBot(discord.Client):
 
         out_dir = thread_outbound_dir(self.settings.state_dir, thread_id)
         doc_end_ok = False
+        doc_end_quota = False
+        ca_result: CursorAgentResult | None = None
         try:
-            await self._run_ca_core(
+            ca_result = await self._run_ca_core(
                 text=text,
                 user=user,
                 source="thread-resume",
@@ -2989,7 +3044,32 @@ class MaestroBot(discord.Client):
                 model=(rec.cursor_model or CURSOR_MODEL_AUTO),
             )
             self._rich_done.add(thread_id)
-            doc_end_ok = True
+            resolved_model = resolve_cursor_model(
+                rec.cursor_model or CURSOR_MODEL_AUTO
+            )
+            if (
+                is_doc_end
+                and ca_result is not None
+                and not resolved_model.is_ollama
+            ):
+                decision = classify_token_exhaustion(ca_result)
+                if decision.exhausted:
+                    doc_end_quota = True
+                    logger.error(
+                        "doc_and_thread_end quota exhausted thread=%s "
+                        "reason=%s",
+                        thread_id,
+                        decision.reason,
+                    )
+                    try:
+                        await channel.send(
+                            "**Doc check aborted** · Cursor out of quota / "
+                            "usage. Thread **not** closed. Idle sweep stops."
+                        )
+                    except discord.HTTPException:
+                        pass
+            if not doc_end_quota:
+                doc_end_ok = True
         except AgentCancelled:
             logger.info("persist resume stopped thread=%s agent=%s", thread_id, rec.agent)
         except TimeoutError as e:
@@ -3055,6 +3135,16 @@ class MaestroBot(discord.Client):
                 )
             if self._thread_slots.get(thread_id) is slot:
                 self._thread_slots.pop(thread_id, None)
+
+        if is_doc_end:
+            if not hasattr(self, "_doc_end_outcomes"):
+                self._doc_end_outcomes = {}
+            if doc_end_quota:
+                self._doc_end_outcomes[thread_id] = "quota"
+            elif doc_end_ok:
+                self._doc_end_outcomes[thread_id] = "ok"
+            else:
+                self._doc_end_outcomes[thread_id] = "failed"
 
         if is_doc_end and doc_end_ok:
             try:

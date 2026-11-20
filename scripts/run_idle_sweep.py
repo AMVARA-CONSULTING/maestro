@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run the persist-thread idle sweep once (REST-only; does not steal the gateway).
 
-Uses the same close path as ``/thread_end`` (home-channel summary + optional
-Redmine) via ``MaestroBot._close_idle_thread`` / ``end_persist_thread``.
+Production path matches the live bot: ``/doc_and_thread_end`` (doc resume, then
+``/thread_end`` clean:Yes). Stops the whole apply loop if Cursor is out of quota.
 
-Default is dry-run. Pass ``--apply`` to close idle sessions.
+Legacy ``--mode yes|super|ultra`` still force-closes without the doc resume
+(manual tests only).
 
 Usage::
 
@@ -58,18 +59,18 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--mode",
-        choices=("no", "yes", "super", "ultra"),
-        default="no",
+        choices=("doc", "no", "yes", "super", "ultra"),
+        default="doc",
         help=(
-            "Same as /thread_end clean: no=full (LLM+Redmine+home), "
-            "yes=LLM+home no Redmine, super=reference+home, ultra=silent. "
-            "Default: no (matches production idle sweep)."
+            "doc=/doc_and_thread_end (default, production). "
+            "Legacy force-close without doc: no|yes|super|ultra "
+            "(same as /thread_end clean)."
         ),
     )
     return p.parse_args()
 
 
-async def _close_one(
+async def _close_one_legacy(
     bot: MaestroBot,
     *,
     thread_id: int,
@@ -83,7 +84,6 @@ async def _close_one(
     parent_id = rec.parent_channel_id
 
     if mode == _THREAD_END_CLEAN_ULTRA:
-        # Match /thread_end clean:Ultra — still announce idle reason in-thread.
         channel = bot.get_channel(thread_id)
         if channel is None:
             try:
@@ -93,7 +93,8 @@ async def _close_one(
         if channel is not None:
             try:
                 await channel.send(
-                    f"**Idle TTL** · {days}d with no activity · auto `/thread_end`…"
+                    f"**Idle TTL** · {days}d with no activity · "
+                    "legacy `/thread_end`…"
                 )
             except Exception:
                 pass
@@ -107,40 +108,35 @@ async def _close_one(
         )
         return f"closed silent {thread_id}: {name} (parent={parent_id})"
 
-    # Production idle path (and /thread_end clean:No|Yes|Super).
-    if mode == _THREAD_END_CLEAN_NO:
-        await bot._close_idle_thread(thread_id, days=days)
-    else:
-        channel = bot.get_channel(thread_id)
-        if channel is None:
-            try:
-                channel = await bot.fetch_channel(thread_id)
-            except Exception:
-                channel = None
-        if channel is not None:
-            try:
-                await channel.send(
-                    f"**Idle TTL** · {days}d with no activity · auto `/thread_end`…"
-                )
-            except Exception:
-                pass
-        await bot.end_persist_thread(
-            thread_id,
-            notify_channel=None,
-            summarize=True,
-            post_redmine=mode == _THREAD_END_CLEAN_NO,
-            use_llm=mode in {_THREAD_END_CLEAN_NO, _THREAD_END_CLEAN_YES},
-            close_label="Session closed (idle TTL)",
-        )
+    channel = bot.get_channel(thread_id)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(thread_id)
+        except Exception:
+            channel = None
+    if channel is not None:
+        try:
+            await channel.send(
+                f"**Idle TTL** · {days}d with no activity · "
+                "legacy `/thread_end`…"
+            )
+        except Exception:
+            pass
+    await bot.end_persist_thread(
+        thread_id,
+        notify_channel=None,
+        summarize=True,
+        post_redmine=mode == _THREAD_END_CLEAN_NO,
+        use_llm=mode in {_THREAD_END_CLEAN_NO, _THREAD_END_CLEAN_YES},
+        close_label="Session closed (idle TTL)",
+    )
 
     still = bot.sessions.get_active(thread_id)
     if still is not None:
         return f"fail {thread_id}: still active after close"
     return (
         f"closed {thread_id}: {name} · parent={parent_id} · "
-        f"mode={mode} (home report"
-        f"{' + Redmine' if mode == _THREAD_END_CLEAN_NO else ''}"
-        f"{'' if mode != _THREAD_END_CLEAN_SUPER else ', reference only'})"
+        f"mode={mode} (legacy force-close)"
     )
 
 
@@ -151,7 +147,8 @@ async def _amain(args: argparse.Namespace) -> int:
         print("idle TTL disabled (days<=0); nothing to do")
         return 0
 
-    mode = normalize_thread_end_clean(args.mode)
+    use_doc = args.mode == "doc"
+    mode = "doc" if use_doc else normalize_thread_end_clean(args.mode)
     bot = MaestroBot(settings)
     now = datetime.now(timezone.utc)
     idle = bot.sessions.list_idle_active(idle_days=days, now=now)
@@ -170,7 +167,10 @@ async def _amain(args: argparse.Namespace) -> int:
         )
 
     if not args.apply:
-        print("dry-run only · pass --apply to close (same path as /thread_end)")
+        print(
+            "dry-run only · pass --apply to close "
+            "(default path: /doc_and_thread_end)"
+        )
         return 0
 
     targets = idle if args.limit <= 0 else idle[: args.limit]
@@ -185,25 +185,47 @@ async def _amain(args: argparse.Namespace) -> int:
 
     # REST login only — do not connect() / start(), so the live bot keeps the gateway.
     await bot.login(token)
+    aborted_quota = False
     try:
         for rec in targets:
             try:
-                msg = await _close_one(
-                    bot, thread_id=rec.thread_id, days=days, mode=mode
-                )
+                if use_doc:
+                    outcome = await bot._close_idle_thread(
+                        rec.thread_id, days=days
+                    )
+                    if outcome == "quota":
+                        msg = (
+                            f"quota {rec.thread_id}: Cursor out of quota — "
+                            "sweep aborted"
+                        )
+                        aborted_quota = True
+                    else:
+                        msg = f"{outcome} {rec.thread_id}"
+                else:
+                    msg = await _close_one_legacy(
+                        bot,
+                        thread_id=rec.thread_id,
+                        days=days,
+                        mode=mode,
+                    )
             except Exception as e:
                 msg = f"error {rec.thread_id}: {e}"
             print(msg)
+            if aborted_quota:
+                break
     finally:
         await bot.close()
-    print(f"done · closed_attempted={len(targets)} · mode={mode}")
-    return 0
+    print(
+        f"done · attempted={len(targets)} · mode={mode}"
+        f"{' · ABORTED_QUOTA' if aborted_quota else ''}"
+    )
+    return 3 if aborted_quota else 0
 
 
-def main() -> int:
+def main() -> None:
     args = _parse_args()
-    return asyncio.run(_amain(args))
+    raise SystemExit(asyncio.run(_amain(args)))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

@@ -5,6 +5,11 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.1] - 2026-11-20
+
+- Idle TTL sweep uses `/doc_and_thread_end` (doc check + clean:Yes) instead of bare `/thread_end`.
+- If Cursor is out of quota during that resume, the sweep **aborts** and leaves remaining idle threads open.
+
 ## [0.6.0] - 2026-11-20
 
 Minor release: batch of the 0.5.x Discord Watching line into a numbered milestone.

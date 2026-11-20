@@ -64,6 +64,11 @@ from maestro.debate import (
     strip_maestro_header,
     write_debate_round_files,
 )
+from maestro.doc_thread_end import (
+    build_doc_thread_end_prompt,
+    encode_doc_thread_end_job,
+    parse_doc_thread_end_job,
+)
 from maestro.cursor_models import (
     CURSOR_MODEL_AUTO,
     CURSOR_MODEL_LABELS,
@@ -143,7 +148,8 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** from any listen guild channel)
 3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
-5. Idle **≥7d** (daily sweep on persisted last activity) → auto `/thread_end`
+5. `/doc_and_thread_end` — doc check resume, then `/thread_end` clean:Yes
+6. Idle **≥7d** (daily sweep on persisted last activity) → auto `/thread_end`
 
 **Commands**
 • `/help` — This guide · `/ping` — latency
@@ -156,6 +162,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/debate` `[focus]` — **inside** persist thread only (slash; no NL): Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
+• `/doc_and_thread_end` `[note]` — **inside** thread: Redmine doc/status check resume, then close like `/thread_end` clean:Yes (LLM summary, no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
 • `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone / reply-author ping to Maestro does **not** wake; an explicit `@Maestro` in the text does (cited reply still injected when awake)
 
@@ -1326,6 +1333,22 @@ class MaestroBot(discord.Client):
             clean: app_commands.Choice[str] | None = None,
         ) -> None:
             await bot._run_thread_end(interaction, clean=clean)
+
+        @self.tree.command(
+            name="doc_and_thread_end",
+            description=(
+                "Doc/status check on Redmine tickets, then close like "
+                "/thread_end clean:Yes"
+            ),
+        )
+        @app_commands.describe(
+            note="Optional extra instruction for the doc check (English or any language)",
+        )
+        async def doc_and_thread_end_cmd(
+            interaction: discord.Interaction,
+            note: str | None = None,
+        ) -> None:
+            await bot._run_doc_and_thread_end(interaction, note=note or "")
 
         @self.tree.command(
             name="restart_maestro",
@@ -2787,15 +2810,29 @@ class MaestroBot(discord.Client):
 
         debate_focus = parse_debate_job(text)
         is_debate = debate_focus is not None
+        doc_note = parse_doc_thread_end_job(text)
+        is_doc_end = doc_note is not None
+        if is_doc_end:
+            text = build_doc_thread_end_prompt(doc_note or "")
         self._last_thread_text[thread_id] = text
         if not is_debate:
             self._track_mentioned_issues(thread_id, text)
-        file_count = 0 if is_debate else count_attached_files_in_prompt(text)
+        file_count = (
+            0
+            if is_debate or is_doc_end
+            else count_attached_files_in_prompt(text)
+        )
         if is_debate:
             preview = (debate_focus or "current plan")[:120]
             busy_line = (
                 f"**Busy** · debate peer · "
                 f"`{self.settings.debate_cursor_model}`…\n> {preview}"
+            )
+        elif is_doc_end:
+            preview = status_preview(text, file_count=0)
+            busy_line = (
+                f"**Busy** · doc check → thread_end clean:Yes · "
+                f"`{rec.cursor_model or CURSOR_MODEL_AUTO}`…\n> {preview}"
             )
         else:
             preview = status_preview(text, file_count=file_count)
@@ -2932,6 +2969,7 @@ class MaestroBot(discord.Client):
                 return
 
         out_dir = thread_outbound_dir(self.settings.state_dir, thread_id)
+        doc_end_ok = False
         try:
             await self._run_ca_core(
                 text=text,
@@ -2951,6 +2989,7 @@ class MaestroBot(discord.Client):
                 model=(rec.cursor_model or CURSOR_MODEL_AUTO),
             )
             self._rich_done.add(thread_id)
+            doc_end_ok = True
         except AgentCancelled:
             logger.info("persist resume stopped thread=%s agent=%s", thread_id, rec.agent)
         except TimeoutError as e:
@@ -3016,6 +3055,23 @@ class MaestroBot(discord.Client):
                 )
             if self._thread_slots.get(thread_id) is slot:
                 self._thread_slots.pop(thread_id, None)
+
+        if is_doc_end and doc_end_ok:
+            try:
+                await channel.send(
+                    "**Doc check done** · closing with `/thread_end` clean:Yes…"
+                )
+            except discord.HTTPException:
+                pass
+            await self.end_persist_thread(
+                thread_id,
+                notify_channel=None,
+                summarize=True,
+                post_redmine=False,
+                use_llm=True,
+                close_label="Session closed (doc + thread_end)",
+                cancel_queue_worker=False,
+            )
 
     async def rebind_thread_chat(self, thread_id: int) -> bool:
         rec = self.sessions.get_active(thread_id)
@@ -3253,6 +3309,7 @@ class MaestroBot(discord.Client):
         post_redmine: bool = True,
         use_llm: bool = True,
         close_label: str = "Session closed",
+        cancel_queue_worker: bool = True,
     ) -> None:
         rec = self.sessions.get_active(thread_id) or self.sessions.get(thread_id)
         channel = self.get_channel(thread_id)
@@ -3288,7 +3345,9 @@ class MaestroBot(discord.Client):
             except Exception:
                 logger.exception("close summary failed thread=%s", thread_id)
 
-        self.thread_queues.clear(thread_id)
+        self.thread_queues.clear(
+            thread_id, cancel_worker=cancel_queue_worker
+        )
         self._thread_slots.pop(thread_id, None)
         self.sessions.close(thread_id)
         purge_thread_attachments(self.settings.state_dir, thread_id)
@@ -3434,6 +3493,59 @@ class MaestroBot(discord.Client):
             summarize=mode != _THREAD_END_CLEAN_ULTRA,
             post_redmine=mode == _THREAD_END_CLEAN_NO,
             use_llm=mode in {_THREAD_END_CLEAN_NO, _THREAD_END_CLEAN_YES},
+        )
+
+    async def _run_doc_and_thread_end(
+        self,
+        interaction: discord.Interaction,
+        *,
+        note: str = "",
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        ch = interaction.channel
+        if not isinstance(ch, discord.Thread):
+            await interaction.response.send_message(
+                "`/doc_and_thread_end` only works **inside** a Maestro "
+                "persist thread.",
+                ephemeral=True,
+            )
+            return
+        rec = self.sessions.get_active(ch.id)
+        if rec is None:
+            await interaction.response.send_message(
+                "No active Maestro session for this thread.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.response.defer(ephemeral=False, thinking=False)
+        except discord.HTTPException as e:
+            if is_unknown_interaction_error(e):
+                return
+            raise
+        self._touch_thread_activity(ch.id)
+        job = encode_doc_thread_end_job(note or "")
+        status, pos = await self.thread_queues.enqueue(ch.id, job)
+        if status == "started":
+            await self._edit_interaction(
+                interaction,
+                "**Doc + thread_end** · started · doc check, then "
+                "`/thread_end` clean:Yes",
+            )
+            return
+        if status == "queued":
+            await self._edit_interaction(
+                interaction,
+                f"**Doc + thread_end** · queued (#{pos}). "
+                "Runs after the current turn, then closes clean:Yes.",
+            )
+            return
+        await self._edit_interaction(
+            interaction,
+            f"**Queue full** (max {_QUEUE_MAX}). Wait, `/stop_ca`, or "
+            "`/thread_end`.",
         )
 
     async def on_message(self, message: discord.Message) -> None:

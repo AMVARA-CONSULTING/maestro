@@ -121,10 +121,14 @@ class ThreadQueueManager:
         except Exception:
             logger.exception("thread queue on_idle failed thread=%s", thread_id)
 
-    def clear(self, thread_id: int) -> None:
+    def clear(self, thread_id: int, *, cancel_worker: bool = True) -> None:
         st = self._states.pop(thread_id, None)
         if st is None:
             return
         st.queue.clear()
-        if st.worker is not None and not st.worker.done():
+        if (
+            cancel_worker
+            and st.worker is not None
+            and not st.worker.done()
+        ):
             st.worker.cancel()

@@ -32,6 +32,8 @@ _STATUS_SKIP_PREFIXES = (
     "**attachments**",
     "**debate**",  # started / finished / queued / failed
     "**debate finished**",
+    "**doc + thread_end**",
+    "**doc check",
     "maestro consultando",
     "laya ",
     "debate peer",

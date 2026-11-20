@@ -78,6 +78,7 @@ Same thread: read a log here, execute there, return one answer.
 | Path | Role |
 |------|------|
 | `maestro/` | Bot runtime |
+| `CHANGELOG.md` | Release notes (`0.5.x` → `0.6.0` and later) |
 | `catalog/hosts/` | Host-local project index (JSON; not committed) |
 | `contexts/` | Host-local `CONTEXT.md` packs (not committed) |
 | `prompts/` | Agent / NL router prompts (fleet prompts host-local) |

@@ -1,0 +1,61 @@
+# Changelog
+
+All notable Maestro releases. Version source: `maestro/__init__.py` (`__version__`).
+Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
+
+The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
+
+## [0.6.0] - 2026-11-20
+
+Minor release: batch of the 0.5.x Discord Watching line into a numbered milestone.
+
+### Discord runtime
+
+- Dual-home Discord (`homes[]`), guild-wide NL for allowlisted operators; reply-alone does not wake (need explicit `@Maestro`).
+- Persist threads: FIFO queue, `/stop_ca`, Stop button on busy status; follow-ups require leading `@Maestro`.
+- Thread titles: `project|slug · host · cursor-stamp`; unbound / soft-maestro slug from first operator message.
+- Idle TTL: daily restart-safe sweep on `last_activity_at` (default **7d**); CLI reuses `/thread_end` path.
+- `/thread_end clean`: **No** / **Yes** / **Super** / **Ultra**.
+- `/doc_and_thread_end` `[note]`: Redmine doc/status check resume, then close as clean:Yes.
+- Inject cited Discord reply/forward into NL/agent prompts; inbound ZIP + JSONL; outbound attach pipeline.
+- Fence-aware Discord chunking; heartbeat settle before final status edit; soft wall / reliable delivery.
+- `/ca_usage` (Cursor spend, no LLM); per-thread `/ca_model` (Cursor + Ollama via agent-local); retire `/pi` / `/pi_pers`.
+- ASK MODE via CLI; reset sticky Cursor chat mode after ask turns.
+- `/list_skills` slash + NL inventory.
+- `/debate` slash-only: Maestro English brief → ephemeral peer (`gpt-5.6-sol`); NL debate cues disabled.
+
+### Laya (amvara8)
+
+- Decide gates: harm, session_mode, catalog_project, reply_quality (sidecars / fine-tunes).
+- Catalog bind: prefer named projects; `#NNNN` → redmine unless another project named; CMDIP/Cognos → howtocmdip.
+- Atomic Redmine status flips and clear ticket/status NL → oneshot `/ca` (not always persist).
+- Harm false-positive tuning; reply_quality for clarity (not language).
+
+### Ops desks and skills
+
+- **Fleet CVE** (`fleet-cve`): five phases (Discord report → confirm tickets → apply → restart+healthy → YAML ship); auto on CVE/Heise fleet asks; never host reboot/shutdown.
+- **no-host-reboot** absolute rule + skill.
+- **Sentinel** FEAT desk; **Weekly** Yoel time; **Octopus** (ex helio-outreach) + MMS tandem.
+- **MMS** (km0-mail-read): Mailcow, send, IMAP Sent copy.
+- **howtocmdip**, **cdmon-dns**, **code-task**, Impeccable / UI/UX Pro Max (gated, no npm).
+- Hyperframes / Brag skill packs; Archify runtime/fleet maps refreshed.
+- Live DocumentRoot deploy gate (`maestro-live-docroot-deploy`).
+
+### Safety and ship policy
+
+- No secrets on Discord; protect end-user data; no host reboot/shutdown.
+- Version bump + commit + push after shipping changes; agents never `/restart_maestro`.
+- Dependabot: aiohttp / Pillow bumps on the 0.5 line.
+
+### Not in 0.6.0 (still open / planned)
+
+- Discord allowlist by **role/group** (today: `allowed_user_ids` only) — checklist on [#8066](https://redmine.amvara.de/issues/8066).
+- Fleet CVE / Maestro **schedules** registry (design only; not shipped as runtime).
+
+## [0.5.x] - 2026-11 (summary)
+
+Patch train from **v0.5.2** … **v0.5.40** on `main` (see git history). Themes above; presence tracked each patch via `__version__`.
+
+## [0.4.x] and earlier
+
+Pre-0.5 line (through **v0.4.24** soft wall / table rewrite). See `git log` before `f606ed2`.

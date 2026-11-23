@@ -24,6 +24,16 @@ alwaysApply: true
 
 Update the matching `CONTEXT.md` (or create it) in the same change. Sync `/help` and NL router if commands change.
 
+## Optional git / deploy fields
+
+```json
+"source_of_truth": "git",
+"deploy_via": "gitlab_runner"
+```
+
+- Use on git-backed ops (e.g. HAProxy). Pack CONTEXT states the local path and CI flow.
+- Global bar when git must change: rule `maestro-git-durable-ship` (commit + push before done).
+
 ## Redmine documentation tickets
 
 Optional per-project field in `catalog/hosts/<host>.json`:

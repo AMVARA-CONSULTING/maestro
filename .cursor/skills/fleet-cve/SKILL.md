@@ -185,6 +185,7 @@ Rules:
 4. Protect end-user data. No secrets on Discord.
 5. **Done means durable:** if a compose/YAML image pin must change, the ticket
    stays open until that change is committed **and** pushed (after confirm).
+   Same bar as rule `maestro-git-durable-ship`.
 
 ## Phase details
 

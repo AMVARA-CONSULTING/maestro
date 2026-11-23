@@ -1,0 +1,15 @@
+---
+description: If work must live in git, do not mark done until commit and push
+alwaysApply: true
+---
+
+# Maestro: durable git ship (short)
+
+When a change must live in git (cfg, compose/image pin, deploy manifest, Maestro policy in this repo):
+
+1. **Not done** until **commit and push** (after operator confirm when required).
+2. Host reload / rebuild alone is **not** enough if git still needs the change.
+3. Before edit: check dirty tree and unpushed commits. If foreign work is at risk, **stop** and tell Luipy.
+4. Do not close the Redmine ticket (or call the task finished) while that push is still pending.
+
+Details for a bound project live in its CONTEXT / catalog (`source_of_truth`, `deploy_via`). Fleet CVE phase 5 follows this same bar.

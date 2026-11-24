@@ -1,0 +1,36 @@
+{
+  "default_account": "cdmon-1",
+  "accounts": [
+    {
+      "id": "cdmon-1",
+      "provider": "cdmon",
+      "label": "cdmon account 1 (current)",
+      "env_api_key": "CDMON_API_KEY",
+      "aliases": ["cdmon", "cdmon1", "primary", "1"],
+      "active": true,
+      "notes": "Existing Maestro key. Legacy env name CDMON_API_KEY kept for compatibility."
+    },
+    {
+      "id": "cdmon-2",
+      "provider": "cdmon",
+      "label": "cdmon account 2 (pending key)",
+      "env_api_key": "CDMON_API_KEY_2",
+      "aliases": ["cdmon2", "secondary", "2"],
+      "active": false,
+      "notes": "Placeholder. Set CDMON_API_KEY_2 in Maestro .env when Luipy supplies the key, then set active=true."
+    },
+    {
+      "id": "joker-1",
+      "provider": "joker",
+      "label": "joker.com account 1 (pending)",
+      "env_api_key": "JOKER_API_KEY",
+      "env_extra": {
+        "username": "JOKER_USERNAME",
+        "password": "JOKER_PASSWORD"
+      },
+      "aliases": ["joker", "joker1"],
+      "active": false,
+      "notes": "Placeholder. Provider stub until API contract + credentials land."
+    }
+  ]
+}

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Maestro CLI for cdmon Domains & DNS API (DNS-focused).
+"""Maestro CLI for multi-account DNS (cdmon ready; joker stub).
 
-Official contract (API Blueprint):
+cdmon contract (API Blueprint):
   Base: https://api-domains.cdmon.services/api-domains/
-  Auth header: apikey: <CDMON_API_KEY>
+  Auth header: apikey: <key>
   Method: POST JSON {"data": {...}}
 
-Reads CDMON_API_KEY from env or /root/bots/maestro/.env.
-Never prints or logs the API key.
+Account registry (no secrets):
+  /root/bots/maestro/config/dns/providers.json
+  /root/bots/maestro/config/dns/accounts.json
+
+Secrets live in process env or /root/bots/maestro/.env (env var name per account).
+Never prints or logs API keys.
 """
 
 from __future__ import annotations
@@ -22,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 ENV_PATH = Path("/root/bots/maestro/.env")
+DNS_CONFIG_DIR = Path("/root/bots/maestro/config/dns")
+PROVIDERS_PATH = DNS_CONFIG_DIR / "providers.json"
+ACCOUNTS_PATH = DNS_CONFIG_DIR / "accounts.json"
 DEFAULT_BASE_URL = "https://api-domains.cdmon.services/api-domains/"
 
 # Official docs: create/edit/delete support A, CNAME, TXT only.
@@ -44,18 +51,170 @@ def load_env(path: Path = ENV_PATH) -> dict[str, str]:
     return env
 
 
-def resolve_api_key(cli_key: str | None) -> str:
+def _load_json(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise SystemExit(f"Missing DNS config: {path}")
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"Invalid JSON in {path}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise SystemExit(f"DNS config must be a JSON object: {path}")
+    return raw
+
+
+def load_providers(path: Path = PROVIDERS_PATH) -> dict[str, dict[str, Any]]:
+    raw = _load_json(path)
+    providers = raw.get("providers")
+    if not isinstance(providers, dict) or not providers:
+        raise SystemExit(f"No providers in {path}")
+    out: dict[str, dict[str, Any]] = {}
+    for key, val in providers.items():
+        if not isinstance(val, dict):
+            continue
+        pid = str(val.get("id") or key).strip()
+        entry = dict(val)
+        entry["id"] = pid
+        out[pid] = entry
+    if not out:
+        raise SystemExit(f"No valid providers in {path}")
+    return out
+
+
+def load_accounts_registry(path: Path = ACCOUNTS_PATH) -> dict[str, Any]:
+    raw = _load_json(path)
+    accounts = raw.get("accounts")
+    if not isinstance(accounts, list) or not accounts:
+        raise SystemExit(f"No accounts in {path}")
+    return raw
+
+
+def list_account_entries(registry: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    reg = registry if registry is not None else load_accounts_registry()
+    accounts = reg.get("accounts")
+    if not isinstance(accounts, list):
+        return []
+    return [a for a in accounts if isinstance(a, dict) and a.get("id")]
+
+
+def resolve_account(
+    selector: str | None,
+    *,
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve account by id or alias. None → default_account."""
+    reg = registry if registry is not None else load_accounts_registry()
+    accounts = list_account_entries(reg)
+    if not accounts:
+        raise SystemExit("DNS accounts registry is empty")
+
+    by_id = {str(a["id"]).strip(): a for a in accounts}
+    alias_map: dict[str, dict[str, Any]] = {}
+    for acc in accounts:
+        aid = str(acc["id"]).strip()
+        alias_map[aid.casefold()] = acc
+        for alias in acc.get("aliases") or []:
+            if isinstance(alias, str) and alias.strip():
+                alias_map[alias.strip().casefold()] = acc
+
+    if selector is None or not str(selector).strip():
+        default_id = str(reg.get("default_account") or "").strip()
+        if default_id and default_id in by_id:
+            return by_id[default_id]
+        return accounts[0]
+
+    key = str(selector).strip().casefold()
+    hit = alias_map.get(key)
+    if hit is None:
+        known = ", ".join(sorted(by_id))
+        raise SystemExit(
+            f"Unknown DNS account {selector!r}. Known ids: {known}. "
+            f"Run: python3 {Path(__file__).name} accounts"
+        )
+    return hit
+
+
+def resolve_provider(
+    account: dict[str, Any],
+    *,
+    providers: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    pid = str(account.get("provider") or "").strip()
+    if not pid:
+        raise SystemExit(f"Account {account.get('id')!r} has no provider")
+    provs = providers if providers is not None else load_providers()
+    prov = provs.get(pid)
+    if prov is None:
+        raise SystemExit(
+            f"Account {account.get('id')!r} references unknown provider {pid!r}"
+        )
+    return prov
+
+
+def lookup_secret(env_name: str, *, cli_key: str | None = None) -> str:
     if cli_key:
         return cli_key.strip()
-    env_key = (os.environ.get("CDMON_API_KEY") or "").strip()
+    name = env_name.strip()
+    if not name:
+        raise SystemExit("Account env_api_key is empty")
+    env_key = (os.environ.get(name) or "").strip()
     if env_key:
         return env_key
-    file_key = (load_env().get("CDMON_API_KEY") or "").strip()
+    file_key = (load_env().get(name) or "").strip()
     if file_key:
         return file_key
     raise SystemExit(
-        "Missing CDMON_API_KEY. Set it in the environment or /root/bots/maestro/.env"
+        f"Missing {name}. Set it in the environment or /root/bots/maestro/.env"
     )
+
+
+def resolve_api_key(
+    cli_key: str | None,
+    *,
+    account: dict[str, Any] | None = None,
+) -> str:
+    """Resolve API key for an account (default: registry default → CDMON_API_KEY)."""
+    if account is None:
+        # Legacy path: bare CDMON_API_KEY when registry unavailable.
+        if cli_key:
+            return cli_key.strip()
+        env_key = (os.environ.get("CDMON_API_KEY") or "").strip()
+        if env_key:
+            return env_key
+        file_key = (load_env().get("CDMON_API_KEY") or "").strip()
+        if file_key:
+            return file_key
+        raise SystemExit(
+            "Missing CDMON_API_KEY. Set it in the environment or /root/bots/maestro/.env"
+        )
+    env_name = str(account.get("env_api_key") or "CDMON_API_KEY")
+    return lookup_secret(env_name, cli_key=cli_key)
+
+
+def account_has_key(account: dict[str, Any]) -> bool:
+    env_name = str(account.get("env_api_key") or "").strip()
+    if not env_name:
+        return False
+    try:
+        lookup_secret(env_name)
+        return True
+    except SystemExit:
+        return False
+
+
+def ensure_provider_ready(account: dict[str, Any], provider: dict[str, Any]) -> None:
+    status = str(provider.get("status") or "ready").strip().lower()
+    kind = str(provider.get("kind") or "")
+    if status == "stub" or kind == "joker_dmapi":
+        raise SystemExit(
+            f"Account {account.get('id')!r} uses provider "
+            f"{provider.get('id')!r} which is not wired yet "
+            f"(status={status!r}). Await credentials + confirmed API docs."
+        )
+    if kind != "cdmon_domains_api":
+        raise SystemExit(
+            f"Unsupported provider kind {kind!r} for account {account.get('id')!r}"
+        )
 
 
 def api_post(
@@ -194,6 +353,38 @@ def build_create_fields(
     else:
         fields["destination"] = destination
     return fields
+
+
+def cmd_accounts(_args: argparse.Namespace) -> int:
+    reg = load_accounts_registry()
+    providers = load_providers()
+    default_id = str(reg.get("default_account") or "")
+    rows: list[dict[str, Any]] = []
+    for acc in list_account_entries(reg):
+        prov = providers.get(str(acc.get("provider") or ""), {})
+        rows.append(
+            {
+                "id": acc.get("id"),
+                "label": acc.get("label"),
+                "provider": acc.get("provider"),
+                "provider_status": prov.get("status", "unknown"),
+                "env_api_key": acc.get("env_api_key"),
+                "aliases": acc.get("aliases") or [],
+                "active": bool(acc.get("active")),
+                "key_present": account_has_key(acc),
+                "default": str(acc.get("id")) == default_id,
+                "notes": acc.get("notes") or "",
+            }
+        )
+    print_json(
+        {
+            "default_account": default_id,
+            "accounts": rows,
+            "providers_path": str(PROVIDERS_PATH),
+            "accounts_path": str(ACCOUNTS_PATH),
+        }
+    )
+    return 0
 
 
 def cmd_status(args: argparse.Namespace, api_key: str) -> int:
@@ -360,11 +551,26 @@ def cmd_update(args: argparse.Namespace, api_key: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cdmon_dns.py",
-        description="Maestro helper for cdmon DNS (list / add / update + dry-run)",
+        description=(
+            "Maestro multi-account DNS helper "
+            "(cdmon ready; joker stub). list / add / update + dry-run"
+        ),
     )
-    p.add_argument("--api-key", default=None, help="Override CDMON_API_KEY (avoid in shared logs)")
-    p.add_argument("--base-url", default=DEFAULT_BASE_URL, help="API base URL")
+    p.add_argument(
+        "--account",
+        "-a",
+        default=None,
+        help="Account id or alias from config/dns/accounts.json (default: default_account)",
+    )
+    p.add_argument("--api-key", default=None, help="Override account API key (avoid in shared logs)")
+    p.add_argument(
+        "--base-url",
+        default=None,
+        help="Override provider base URL (default: from providers.json)",
+    )
     sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("accounts", help="List DNS accounts/providers (no secrets)")
 
     st = sub.add_parser("status", help="Check if an API action endpoint is available")
     st.add_argument("action", help="e.g. getdnsrecords, creatednsrecords, domains/list → check")
@@ -409,7 +615,18 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    api_key = resolve_api_key(args.api_key)
+
+    if args.command == "accounts":
+        return cmd_accounts(args)
+
+    account = resolve_account(args.account)
+    provider = resolve_provider(account)
+    ensure_provider_ready(account, provider)
+
+    base_url = args.base_url or str(provider.get("base_url") or DEFAULT_BASE_URL)
+    args.base_url = base_url
+
+    api_key = resolve_api_key(args.api_key, account=account)
 
     if args.command == "status":
         return cmd_status(args, api_key)

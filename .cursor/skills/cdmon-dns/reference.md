@@ -1,4 +1,22 @@
-# cdmon Domains & DNS API — reference (verified)
+# Multi-account DNS — reference
+
+## Account registry (no secrets)
+
+| File | Role |
+|------|------|
+| `config/dns/providers.json` | Provider adapters (`cdmon` ready, `joker` stub) |
+| `config/dns/accounts.json` | Account ids, provider link, env var names, aliases |
+
+Secrets: `.env` only (`CDMON_API_KEY`, `CDMON_API_KEY_2`, `JOKER_*`). Never Discord.
+
+```bash
+python3 /root/bots/maestro/scripts/cdmon_dns.py accounts
+python3 /root/bots/maestro/scripts/cdmon_dns.py --account cdmon-1 zones
+```
+
+---
+
+# cdmon Domains & DNS API — verified contract
 
 Sources used while building the Maestro skill:
 
@@ -23,10 +41,10 @@ Every request:
 ```http
 Accept: application/json
 Content-Type: application/json
-apikey: <CDMON_API_KEY>
+apikey: <account API key>
 ```
 
-Not `Authorization: Bearer` for this Domains API.
+Key comes from the account’s `env_api_key` (default account `cdmon-1` → `CDMON_API_KEY`). Not `Authorization: Bearer` for this Domains API.
 
 ### Envelope
 
@@ -134,10 +152,15 @@ Ask Luipy for sanitized docs/examples if any of the above blocks a real change.
 
 | Intent | Command |
 |--------|---------|
-| Health | `…/cdmon_dns.py status getdnsrecords` |
-| Zones | `…/cdmon_dns.py zones` |
-| Records | `…/cdmon_dns.py list <domain>` |
-| Create dry-run | `…/cdmon_dns.py add … --dry-run` |
+| List accounts | `…/cdmon_dns.py accounts` |
+| Health | `…/cdmon_dns.py --account cdmon-1 status getdnsrecords` |
+| Zones | `…/cdmon_dns.py -a cdmon-1 zones` |
+| Records | `…/cdmon_dns.py --account cdmon-1 list <domain>` |
+| Create dry-run | `…/cdmon_dns.py --account cdmon-1 add … --dry-run` |
 | Update dry-run | `…/cdmon_dns.py update … --dry-run` |
 
 Script path: `/root/bots/maestro/scripts/cdmon_dns.py`
+
+## joker.com
+
+Provider status `stub` in `providers.json`. CLI refuses ops until a verified adapter and credentials exist. Do not invent DMAPI endpoints.

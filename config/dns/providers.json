@@ -1,0 +1,25 @@
+{
+  "providers": {
+    "cdmon": {
+      "id": "cdmon",
+      "label": "cdmon Domains & DNS API",
+      "kind": "cdmon_domains_api",
+      "base_url": "https://api-domains.cdmon.services/api-domains/",
+      "auth": "apikey_header",
+      "auth_header": "apikey",
+      "mutable_types": ["A", "CNAME", "TXT"],
+      "status": "ready",
+      "notes": "Official Blueprint: POST JSON {\"data\": {...}}. Auth is apikey header, not Bearer."
+    },
+    "joker": {
+      "id": "joker",
+      "label": "joker.com DNS / DMAPI",
+      "kind": "joker_dmapi",
+      "base_url": "",
+      "auth": "pending",
+      "mutable_types": [],
+      "status": "stub",
+      "notes": "Adapter not wired. Await Luipy credentials + confirmed API docs. Do not invent endpoints."
+    }
+  }
+}

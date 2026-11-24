@@ -49,6 +49,38 @@ class MatchTests(unittest.TestCase):
             m.require_mutable_type("AAAA")
 
 
+class AccountRegistryTests(unittest.TestCase):
+    def test_resolve_default_and_alias(self) -> None:
+        reg = {
+            "default_account": "cdmon-1",
+            "accounts": [
+                {
+                    "id": "cdmon-1",
+                    "provider": "cdmon",
+                    "env_api_key": "CDMON_API_KEY",
+                    "aliases": ["cdmon", "1"],
+                    "active": True,
+                },
+                {
+                    "id": "cdmon-2",
+                    "provider": "cdmon",
+                    "env_api_key": "CDMON_API_KEY_2",
+                    "aliases": ["cdmon2", "2"],
+                    "active": False,
+                },
+            ],
+        }
+        self.assertEqual(m.resolve_account(None, registry=reg)["id"], "cdmon-1")
+        self.assertEqual(m.resolve_account("2", registry=reg)["id"], "cdmon-2")
+        self.assertEqual(m.resolve_account("cdmon2", registry=reg)["id"], "cdmon-2")
+
+    def test_joker_stub_blocks_ops(self) -> None:
+        account = {"id": "joker-1", "provider": "joker"}
+        provider = {"id": "joker", "kind": "joker_dmapi", "status": "stub"}
+        with self.assertRaises(SystemExit):
+            m.ensure_provider_ready(account, provider)
+
+
 class DryRunTests(unittest.TestCase):
     def test_update_dry_run_ambiguous(self) -> None:
         payload = {

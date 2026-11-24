@@ -13,7 +13,7 @@ alwaysApply: true
 - **Who:** Discord allowlist (`allowed_user_ids`). `/restart_maestro` stays Luipy only.
 - **Where:** configured Maestro `channel_id` only.
 - **Engine:** cursor-agent router (`prompts/nl-router.md`), **not** Gemma/OpenAI.
-- **Policy:** try `help` / `ping` / `list_projects` / `restart_maestro` (only if they explicitly ask to restart **Maestro/this bot now**) / `ca_persist` or `ca`; on unclear / parse error / timeout → **fallback to `ca_persist`** with the user text. If unsure between one-shot `ca` and persist, prefer **`ca_persist`**.
+- **Policy:** try `help` / `ping` / `list_projects` / `list_skills` / `schedule_add|list|remove` (reminders / every-N / weekday clock) / `restart_maestro` (only if they explicitly ask to restart **Maestro/this bot now**) / `ca_persist` or `ca`; on unclear / parse error / timeout → **fallback to `ca_persist`** with the user text. If unsure between one-shot `ca` and persist, prefer **`ca_persist`**.
 
 ## Intents
 

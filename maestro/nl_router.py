@@ -31,6 +31,9 @@ NL_ALLOWED_COMMANDS: frozenset[str] = frozenset(
         "list_projects",
         "list_skills",
         "restart_maestro",
+        "schedule_add",
+        "schedule_list",
+        "schedule_remove",
     }
 )
 # /pi and /pi_pers retired (Ollama via /ca_model + agent-local).
@@ -107,6 +110,38 @@ def _validate_args(command: str, args: Any) -> dict[str, Any]:
         # Keep the raw request; Maestro resolves whitelist + Auto fallback at start.
         out["model"] = model_raw.strip()
         return out
+    if command == "schedule_list":
+        return {}
+    if command == "schedule_remove":
+        return {"id": _as_nonempty_str(args.get("id"), "id")}
+    if command == "schedule_add":
+        out_s: dict[str, Any] = {
+            "name": _as_nonempty_str(args.get("name"), "name"),
+            "how": _as_nonempty_str(args.get("how"), "how"),
+            "action": _as_nonempty_str(args.get("action"), "action").casefold(),
+        }
+        if out_s["action"] not in {
+            "discord_post",
+            "redmine_note",
+            "script",
+            "thread_prompt",
+        }:
+            raise ValueError(f"bad schedule action: {out_s['action']!r}")
+        for key in ("text", "thread_id", "script", "after"):
+            raw = args.get(key)
+            if isinstance(raw, str) and raw.strip():
+                out_s[key] = raw.strip()
+        if args.get("issue_id") is not None:
+            try:
+                out_s["issue_id"] = int(args.get("issue_id"))
+            except (TypeError, ValueError) as e:
+                raise ValueError("issue_id must be int") from e
+        if args.get("max_runs") is not None:
+            try:
+                out_s["max_runs"] = int(args.get("max_runs"))
+            except (TypeError, ValueError) as e:
+                raise ValueError("max_runs must be int") from e
+        return out_s
     raise ValueError(f"unknown command {command!r}")
 
 

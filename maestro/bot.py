@@ -71,17 +71,13 @@ from maestro.doc_thread_end import (
 )
 from maestro.schedules import (
     DONE_TOKEN,
-    STOP_TOKEN,
     ScheduleRecord,
     ScheduleStore,
     build_thread_prompt,
     compute_next_run,
+    create_schedule,
     encode_schedule_job,
     extract_signal_reason,
-    how_from_when,
-    new_schedule_id,
-    parse_how,
-    parse_interval,
     parse_schedule_job,
     parse_schedule_signals,
     parse_utc,
@@ -1372,88 +1368,26 @@ class MaestroBot(discord.Client):
         if not self._is_allowed(interaction.user.id):
             await interaction.response.send_message(_DENY, ephemeral=True)
             return
+        tid = (thread_id or "").strip()
+        if not tid:
+            ch = interaction.channel
+            if isinstance(ch, discord.Thread) and self.sessions.get_active(ch.id):
+                tid = str(ch.id)
         try:
-            when = parse_how(how)
-            # min interval for every
-            if when.get("kind") == "every":
-                delta = parse_interval(str(when.get("every") or ""))
-                if delta.total_seconds() < self.settings.schedules_min_interval_seconds:
-                    raise ValueError(
-                        f"every interval below min "
-                        f"{self.settings.schedules_min_interval_seconds}s"
-                    )
-            action_kind = (action or "").strip().casefold()
-            action_obj: dict = {"kind": action_kind}
-            if action_kind == "thread_prompt":
-                tid = (thread_id or "").strip()
-                if not tid:
-                    # default to current persist thread if inside one
-                    ch = interaction.channel
-                    if isinstance(ch, discord.Thread) and self.sessions.get_active(ch.id):
-                        tid = str(ch.id)
-                if not tid:
-                    raise ValueError("thread_prompt needs thread_id (or run inside a persist thread)")
-                if not text.strip():
-                    raise ValueError("thread_prompt needs text/prompt")
-                action_obj["thread_id"] = tid
-                action_obj["prompt"] = text.strip()
-            elif action_kind == "discord_post":
-                if not text.strip():
-                    raise ValueError("discord_post needs text")
-                action_obj["channel"] = "home"
-                action_obj["text"] = text.strip()
-            elif action_kind == "redmine_note":
-                if not text.strip():
-                    raise ValueError("redmine_note needs text")
-                action_obj["issue_id"] = int(issue_id or 8066)
-                action_obj["text"] = text.strip()
-            elif action_kind == "script":
-                if not script.strip():
-                    raise ValueError("script needs script= path under scripts/schedules/")
-                resolve_script_path(self.settings.repo_root, script.strip())
-                action_obj["script"] = script.strip()
-            else:
-                raise ValueError(f"unknown action: {action_kind}")
-
-            until = None
-            if max_runs is not None or (after or "").strip():
-                until = {"kind": "signal", "token": DONE_TOKEN}
-                if max_runs is not None:
-                    until["max_runs"] = int(max_runs)
-                if (after or "").strip():
-                    dt = parse_utc(after.strip())
-                    if dt is None:
-                        raise ValueError(f"bad after ISO: {after!r}")
-                    until["after"] = dt.isoformat()
-            elif action_kind == "thread_prompt":
-                # default ceiling for watches
-                until = {
-                    "kind": "signal",
-                    "token": DONE_TOKEN,
-                    "max_runs": 48,
-                }
-
-            nxt = compute_next_run(when, now=utc_now())
-            sid = new_schedule_id()
-            rec = ScheduleRecord(
-                id=sid,
-                name=(name or sid).strip()[:80],
-                enabled=True,
-                status="active",
-                tz="UTC",
-                how=how_from_when(when),
-                when=when,
-                action=action_obj,
-                until=until,
-                last_run_at=None,
-                next_run_at=nxt.isoformat(),
-                running_since=None,
+            rec = create_schedule(
+                self.schedules,
+                name=name,
+                how=how,
+                action_kind=action,
+                text=text,
+                thread_id=tid,
+                issue_id=issue_id,
+                script=script,
+                max_runs=max_runs,
+                after=after,
                 created_by=int(interaction.user.id),
-                created_at=utc_now_iso(),
-            )
-            self.schedules.upsert(rec)
-            self.schedules.append_run(
-                schedule_id=sid, trigger="manual", outcome="ok", detail="created"
+                repo_root=self.settings.repo_root,
+                min_interval_seconds=self.settings.schedules_min_interval_seconds,
             )
         except Exception as e:
             await interaction.response.send_message(
@@ -1461,8 +1395,8 @@ class MaestroBot(discord.Client):
             )
             return
         await interaction.response.send_message(
-            f"**Added** `{rec.id}` · `{rec.how}` · `{action_kind}` · "
-            f"next `{rec.next_run_at}`",
+            f"**Added** `{rec.id}` · `{rec.how}` · "
+            f"`{rec.action.get('kind')}` · next `{rec.next_run_at}`",
             ephemeral=True,
         )
 
@@ -4727,6 +4661,18 @@ class MaestroBot(discord.Client):
                 await _nl_edit_or_reply(
                     message, status_msg, "Running **`/restart_maestro`**…"
                 )
+            elif inv.command == "schedule_add":
+                await _nl_edit_or_reply(
+                    message, status_msg, "Running **schedule_add**…"
+                )
+            elif inv.command == "schedule_list":
+                await _nl_edit_or_reply(
+                    message, status_msg, "Running **schedule_list**…"
+                )
+            elif inv.command == "schedule_remove":
+                await _nl_edit_or_reply(
+                    message, status_msg, "Running **schedule_remove**…"
+                )
 
         await self._run_nl_invoke(message, inv, status_message=status_msg)
 
@@ -4785,6 +4731,77 @@ class MaestroBot(discord.Client):
             skills_dir = self.settings.repo_root / ".cursor" / "skills"
             body = format_list_skills(skills_dir, group=group)
             await _reply_chunked(message, body, edit_first=status_message)
+            return
+        if cmd == "schedule_list":
+            rows = self.schedules.list()
+            if not rows:
+                await _nl_edit_or_reply(
+                    message, status_message, "No schedules registered."
+                )
+                return
+            lines = [self._format_schedule_line(r) for r in rows[:40]]
+            await _nl_edit_or_reply(
+                message,
+                status_message,
+                "```\n" + "\n".join(lines) + "\n```",
+            )
+            return
+        if cmd == "schedule_remove":
+            sid = str(args.get("id") or "").strip()
+            rec = self.schedules.remove(sid)
+            if rec is None:
+                await _nl_edit_or_reply(
+                    message, status_message, f"Unknown schedule `{sid}`."
+                )
+                return
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger="manual",
+                outcome="deleted",
+                detail="nl remove",
+            )
+            await _nl_edit_or_reply(
+                message, status_message, f"**Removed** schedule `{rec.id}`."
+            )
+            return
+        if cmd == "schedule_add":
+            try:
+                rec = create_schedule(
+                    self.schedules,
+                    name=str(args.get("name") or ""),
+                    how=str(args.get("how") or ""),
+                    action_kind=str(args.get("action") or ""),
+                    text=str(args.get("text") or ""),
+                    thread_id=str(args.get("thread_id") or ""),
+                    issue_id=(
+                        int(args["issue_id"])
+                        if args.get("issue_id") is not None
+                        else None
+                    ),
+                    script=str(args.get("script") or ""),
+                    max_runs=(
+                        int(args["max_runs"])
+                        if args.get("max_runs") is not None
+                        else None
+                    ),
+                    after=str(args.get("after") or ""),
+                    created_by=int(message.author.id),
+                    repo_root=self.settings.repo_root,
+                    min_interval_seconds=self.settings.schedules_min_interval_seconds,
+                )
+            except Exception as e:
+                await _nl_edit_or_reply(
+                    message,
+                    status_message,
+                    f"**schedule_add failed** · `{type(e).__name__}: {e}`",
+                )
+                return
+            await _nl_edit_or_reply(
+                message,
+                status_message,
+                f"**Scheduled** `{rec.id}` · `{rec.how}` · "
+                f"`{rec.action.get('kind')}` · next `{rec.next_run_at}`",
+            )
             return
         if cmd == "ca_persist":
             text = str(args.get("text") or "").strip()

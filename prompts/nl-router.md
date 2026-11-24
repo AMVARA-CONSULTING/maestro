@@ -23,6 +23,9 @@ Schema:
 - `ca` — args `{"text":"<non-empty task>"}` — one-shot cursor-agent (no Discord thread; always Auto)
 - `ca_persist` — args `{"text":"<non-empty first task>","model":"<optional>"}` — persistent Discord thread + Cursor / agent-local `--resume` session. Omit `model` (or use `auto`) unless the operator clearly asks for an allowed non-Auto model for **that** thread. Allowed non-Auto ids today: `claude-opus-4-8-high`, `claude-opus-5-5-high`, `gemma4`, `qwen`. Never invent other model ids.
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)
+- `schedule_list` — args `{}` — list durable Maestro schedules
+- `schedule_remove` — args `{"id":"<schedule-id>"}` — delete one schedule
+- `schedule_add` — args `{"name":"…","how":"…","action":"discord_post|redmine_note|script|thread_prompt","text":"…","thread_id":"…?","issue_id":8066?,"script":"…?","max_runs":48?,"after":"ISO?"}`. UTC `how` examples: `every m:30`, `every h:1`, `at dow:thu h:10 m:0`, `in d:2`, `on 2026-12-01T09:00`. Prefer `discord_post` for simple reminders; `thread_prompt` only when a persist `thread_id` is known and an agent must check something.
 
 ## Retired commands
 
@@ -38,6 +41,7 @@ Schema:
 6. If unsure between `ca` and `ca_persist`, prefer **`ca_persist`**.
 7. When they ask to open a thread **with a specific model** (e.g. Claude Opus 4.8 / 5.5, gemma4, qwen), use `ca_persist` and set `args.model` to the matching allowed id (`claude-opus-4-8-high`, `claude-opus-5-5-high`, `gemma4`, or `qwen`). Put the real task in `args.text` (not only the model request). If they do not name a model, omit `model`.
 8. Never invent admin commands, tokens, or secrets in the JSON.
+9. **Schedules:** If they clearly want a reminder / cron-like check (“recuérdame el jueves”, “cada hora”, “in 2 days”, “schedule …”), prefer `schedule_add` (or `schedule_list` / `schedule_remove`) when you can fill `how` + `action` + `text` safely. Use `discord_post` for plain reminders. Use `thread_prompt` only with a known persist `thread_id`; if they need an agent watch but no thread id is given, use `ca_persist` with text that asks the agent to create the schedule via the `schedules` skill / CLI after the thread exists. Do **not** invent Sentinel `/loop` for Maestro reminders.
 
 ## Language
 

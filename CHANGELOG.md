@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.8] - 2026-11-24
+
+- Schedules NL + agent path: `schedule_add`/`list`/`remove` in NL router; skill `schedules`; CLI `scripts/maestro_schedule.py`; `ca-lu-zero` guidance.
+
 ## [0.6.7] - 2026-11-24
 
 - Durable schedules (#8524): in-bot ticker, `data/schedules/registry.json`, slash `/schedule`, actions `discord_post` / `redmine_note` / `script` / `thread_prompt` with runtime envelope + DONE/STOP tokens; thread orphans and `/thread_end` delete bound entries (no reopen).

@@ -20,6 +20,7 @@ from maestro.schedules import (
     build_envelope,
     build_thread_prompt,
     compute_next_run,
+    create_schedule,
     encode_schedule_job,
     extract_signal_reason,
     how_from_when,
@@ -30,6 +31,7 @@ from maestro.schedules import (
     resolve_script_path,
     until_expired,
 )
+from maestro.nl_router import parse_router_json_text
 
 
 def main() -> int:
@@ -110,6 +112,25 @@ def main() -> int:
         removed = store.remove_for_thread(123)
         assert len(removed) == 1
         assert store.get("t1") is None
+
+        rec2 = create_schedule(
+            store,
+            name="nl-remind",
+            how="at dow:thu h:10 m:0",
+            action_kind="discord_post",
+            text="Thursday ping",
+            created_by=1,
+            min_interval_seconds=60,
+        )
+        assert rec2.id
+        assert rec2.when.get("dow") == "thu"
+
+    inv = parse_router_json_text(
+        '{"kind":"invoke","command":"schedule_add","args":'
+        '{"name":"x","how":"every h:1","action":"discord_post","text":"hi"}}'
+    )
+    assert getattr(inv, "command", None) == "schedule_add"
+    assert inv.args["action"] == "discord_post"  # type: ignore[union-attr]
 
     print("ok")
     return 0

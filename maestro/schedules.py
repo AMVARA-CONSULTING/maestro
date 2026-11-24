@@ -615,3 +615,118 @@ class ScheduleStore:
         if n:
             self.save()
         return n
+
+
+def build_action(
+    *,
+    action_kind: str,
+    text: str = "",
+    thread_id: str = "",
+    issue_id: int | None = None,
+    script: str = "",
+    repo_root: Path | None = None,
+) -> dict[str, Any]:
+    """Build a validated action dict or raise ValueError."""
+    kind = (action_kind or "").strip().casefold()
+    if kind == "thread_prompt":
+        tid = (thread_id or "").strip()
+        if not tid:
+            raise ValueError(
+                "thread_prompt needs thread_id (persist Discord thread)"
+            )
+        if not (text or "").strip():
+            raise ValueError("thread_prompt needs text/prompt")
+        return {
+            "kind": "thread_prompt",
+            "thread_id": tid,
+            "prompt": text.strip(),
+        }
+    if kind == "discord_post":
+        if not (text or "").strip():
+            raise ValueError("discord_post needs text")
+        return {"kind": "discord_post", "channel": "home", "text": text.strip()}
+    if kind == "redmine_note":
+        if not (text or "").strip():
+            raise ValueError("redmine_note needs text")
+        return {
+            "kind": "redmine_note",
+            "issue_id": int(issue_id or 8066),
+            "text": text.strip(),
+        }
+    if kind == "script":
+        if not (script or "").strip():
+            raise ValueError("script needs path under scripts/schedules/")
+        if repo_root is not None:
+            resolve_script_path(repo_root, script.strip())
+        return {"kind": "script", "script": script.strip()}
+    raise ValueError(f"unknown action: {kind!r}")
+
+
+def create_schedule(
+    store: ScheduleStore,
+    *,
+    name: str,
+    how: str,
+    action_kind: str,
+    text: str = "",
+    thread_id: str = "",
+    issue_id: int | None = None,
+    script: str = "",
+    max_runs: int | None = None,
+    after: str = "",
+    created_by: int = 0,
+    repo_root: Path | None = None,
+    min_interval_seconds: int = 60,
+) -> ScheduleRecord:
+    """Parse how + action, persist, append run log. Raises ValueError."""
+    when = parse_how(how)
+    if when.get("kind") == "every":
+        delta = parse_interval(str(when.get("every") or ""))
+        if delta.total_seconds() < int(min_interval_seconds):
+            raise ValueError(
+                f"every interval below min {min_interval_seconds}s"
+            )
+    action_obj = build_action(
+        action_kind=action_kind,
+        text=text,
+        thread_id=thread_id,
+        issue_id=issue_id,
+        script=script,
+        repo_root=repo_root,
+    )
+    until: dict[str, Any] | None = None
+    if max_runs is not None or (after or "").strip():
+        until = {"kind": "signal", "token": DONE_TOKEN}
+        if max_runs is not None:
+            until["max_runs"] = int(max_runs)
+        if (after or "").strip():
+            dt = parse_utc(after.strip())
+            if dt is None:
+                raise ValueError(f"bad after ISO: {after!r}")
+            until["after"] = dt.isoformat()
+    elif action_obj.get("kind") == "thread_prompt":
+        until = {"kind": "signal", "token": DONE_TOKEN, "max_runs": 48}
+
+    nxt = compute_next_run(when, now=utc_now())
+    sid = new_schedule_id()
+    rec = ScheduleRecord(
+        id=sid,
+        name=(name or sid).strip()[:80] or sid,
+        enabled=True,
+        status="active",
+        tz="UTC",
+        how=how_from_when(when),
+        when=when,
+        action=action_obj,
+        until=until,
+        last_run_at=None,
+        next_run_at=nxt.isoformat(),
+        running_since=None,
+        created_by=int(created_by or 0),
+        created_at=utc_now_iso(),
+    )
+    store.upsert(rec)
+    store.append_run(
+        schedule_id=sid, trigger="manual", outcome="ok", detail="created"
+    )
+    return rec

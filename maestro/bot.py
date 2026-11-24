@@ -69,6 +69,27 @@ from maestro.doc_thread_end import (
     encode_doc_thread_end_job,
     parse_doc_thread_end_job,
 )
+from maestro.schedules import (
+    DONE_TOKEN,
+    STOP_TOKEN,
+    ScheduleRecord,
+    ScheduleStore,
+    build_thread_prompt,
+    compute_next_run,
+    encode_schedule_job,
+    extract_signal_reason,
+    how_from_when,
+    new_schedule_id,
+    parse_how,
+    parse_interval,
+    parse_schedule_job,
+    parse_schedule_signals,
+    parse_utc,
+    resolve_script_path,
+    until_expired,
+    utc_now,
+    utc_now_iso,
+)
 from maestro.cursor_models import (
     CURSOR_MODEL_AUTO,
     CURSOR_MODEL_LABELS,
@@ -119,12 +140,14 @@ from maestro.outbound import (
 from maestro.persist_views import ResumeFailView, StopCaView
 from maestro.redmine_notes import (
     RedmineConfig,
+    RedmineNotesClient,
     cursor_session_stamp,
     extract_issue_ids,
     post_session_close_notes,
     resolve_catalog_doc_issue_id,
     resolve_close_note_issue_id,
     split_close_summary,
+    wrap_collapse,
 )
 from maestro.restart_guard import (
     is_restart_pending,
@@ -160,7 +183,9 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
 • `/debate` `[focus]` — **inside** persist thread only (slash; no NL): Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
+• `/schedule` — durable bot schedules (list/add/pause/resume/remove/run/next); UTC; restart-safe (#8524)
 • `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
+• Schedules: in-bot ticker (~60s) · `every`/`at`/`in`/`on` · actions `discord_post`/`redmine_note`/`script`/`thread_prompt` · dead thread deletes entry (no reopen)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/doc_and_thread_end` `[note]` — **inside** thread: Redmine doc/status check resume, then close like `/thread_end` clean:Yes (LLM summary, no Redmine close note)
 • `/restart_maestro` `[force]` — restart bot (**Luipy only**; `force` kills busy `/ca`)
@@ -705,6 +730,9 @@ class MaestroBot(discord.Client):
         self._oneshot_slots: dict[int, AgentProcSlot] = {}
         self._idle_sweep_task: asyncio.Task[None] | None = None
         self._attachment_cleanup_task: asyncio.Task[None] | None = None
+        self._schedule_task: asyncio.Task[None] | None = None
+        self._schedule_lock = asyncio.Lock()
+        self.schedules = ScheduleStore(settings.state_dir / "schedules" / "registry.json")
         self._token_alert_cooldown = TokenAlertCooldown(settings.state_dir)
         self.laya = LayaClient(
             enabled=settings.laya_enabled,
@@ -866,6 +894,577 @@ class MaestroBot(discord.Client):
                 await asyncio.sleep(self._IDLE_SWEEP_INTERVAL_SECONDS)
             except asyncio.CancelledError:
                 return
+
+    async def _schedule_loop(self) -> None:
+        """In-process ticker for durable schedules (#8524)."""
+        try:
+            await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            return
+        try:
+            n = self.schedules.recover_stale_running(
+                max_age_seconds=self.settings.schedules_stale_running_seconds
+            )
+            if n:
+                logger.info("schedules recovered stale running=%s", n)
+        except Exception:
+            logger.exception("schedules stale recover failed")
+        while True:
+            try:
+                if self.settings.schedules_enabled:
+                    await self._run_due_schedules(trigger="tick")
+            except Exception:
+                logger.exception("schedule tick failed")
+            try:
+                await asyncio.sleep(float(self.settings.schedules_tick_seconds))
+            except asyncio.CancelledError:
+                return
+
+    async def _run_due_schedules(self, *, trigger: str = "tick") -> int:
+        """Fire due schedules serially. Returns fired count."""
+        async with self._schedule_lock:
+            due = self.schedules.due()
+            fired = 0
+            for rec in due:
+                try:
+                    await self._fire_schedule(rec, trigger=trigger)
+                    fired += 1
+                except Exception:
+                    logger.exception("schedule fire failed id=%s", rec.id)
+                    fresh = self.schedules.get(rec.id)
+                    if fresh is not None:
+                        fresh.status = "error"
+                        fresh.running_since = None
+                        fresh.last_error = "fire exception"
+                        self.schedules.upsert(fresh)
+                        self.schedules.append_run(
+                            schedule_id=rec.id,
+                            trigger=trigger,
+                            outcome="error",
+                            detail="fire exception",
+                        )
+            return fired
+
+    async def _fire_schedule(
+        self, rec: ScheduleRecord, *, trigger: str = "tick"
+    ) -> None:
+        reason = until_expired(rec)
+        if reason:
+            self.schedules.remove(rec.id)
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="deleted",
+                detail=f"until: {reason}",
+            )
+            await self._schedule_notify_home(
+                f"**Schedule ended** · `{rec.id}` · {rec.name} · {reason}"
+            )
+            return
+
+        action = rec.action or {}
+        kind = str(action.get("kind") or "").casefold()
+
+        if kind == "thread_prompt":
+            tid_raw = str(action.get("thread_id") or "").strip()
+            try:
+                tid = int(tid_raw)
+            except (TypeError, ValueError):
+                tid = 0
+            sess = self.sessions.get_active(tid) if tid else None
+            if sess is None:
+                self.schedules.remove(rec.id)
+                self.schedules.append_run(
+                    schedule_id=rec.id,
+                    trigger=trigger,
+                    outcome="deleted",
+                    detail="thread missing; no cursor; no reopen",
+                )
+                await self._schedule_notify_home(
+                    f"**Schedule deleted** · `{rec.id}` · thread missing "
+                    f"(`{tid_raw}`) · no reopen"
+                )
+                return
+
+            rec.status = "running"
+            rec.running_since = utc_now_iso()
+            self.schedules.upsert(rec)
+            prompt = build_thread_prompt(rec)
+            job = encode_schedule_job(rec.id, prompt)
+            status, pos = await self.thread_queues.enqueue(tid, job)
+            if status == "full":
+                rec.status = "active"
+                rec.running_since = None
+                rec.last_error = "thread queue full"
+                self.schedules.upsert(rec)
+                self.schedules.append_run(
+                    schedule_id=rec.id,
+                    trigger=trigger,
+                    outcome="skip",
+                    detail="queue full",
+                )
+                return
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="ok",
+                detail=f"enqueued thread_prompt ({status}#{pos})",
+            )
+            return
+
+        # Non-cursor actions run inline.
+        rec.status = "running"
+        rec.running_since = utc_now_iso()
+        self.schedules.upsert(rec)
+        try:
+            if kind == "discord_post":
+                text = sanitize_for_discord(
+                    str(action.get("text") or ""), rewrite_tables=True
+                )
+                await self._schedule_notify_home(text or f"(empty schedule `{rec.id}`)")
+            elif kind == "redmine_note":
+                await self._schedule_redmine_note(rec)
+            elif kind == "script":
+                await self._schedule_run_script(rec)
+            else:
+                raise ValueError(f"unknown action kind: {kind!r}")
+        except Exception as e:
+            rec.status = "error"
+            rec.running_since = None
+            rec.last_error = f"{type(e).__name__}: {e}"[:300]
+            self.schedules.upsert(rec)
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="error",
+                detail=rec.last_error or "",
+            )
+            raise
+
+        await self._schedule_after_success(rec, trigger=trigger, signal=None)
+
+    async def _schedule_after_success(
+        self,
+        rec: ScheduleRecord,
+        *,
+        trigger: str,
+        signal: str | None,
+        reason: str = "",
+    ) -> None:
+        """Advance or delete after a successful action / agent signal."""
+        kind = str(rec.when.get("kind") or "").casefold()
+        rec.run_count = int(rec.run_count or 0) + 1
+        rec.last_run_at = utc_now_iso()
+        rec.running_since = None
+        rec.last_error = None
+
+        if signal in {"done", "stop"}:
+            self.schedules.remove(rec.id)
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="completed" if signal == "done" else "stopped",
+                detail=reason or signal,
+            )
+            await self._schedule_notify_home(
+                f"**Schedule {'completed' if signal == 'done' else 'stopped'}** · "
+                f"`{rec.id}` · {rec.name}"
+                + (f" · {reason}" if reason else "")
+            )
+            return
+
+        if kind in {"in", "on"}:
+            self.schedules.remove(rec.id)
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="completed",
+                detail="one-shot fired",
+            )
+            return
+
+        ceiling = until_expired(rec)
+        if ceiling:
+            self.schedules.remove(rec.id)
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="deleted",
+                detail=f"until after fire: {ceiling}",
+            )
+            await self._schedule_notify_home(
+                f"**Schedule ended** · `{rec.id}` · {rec.name} · {ceiling}"
+            )
+            return
+
+        try:
+            nxt = compute_next_run(
+                rec.when,
+                now=utc_now(),
+                from_last=parse_utc(rec.last_run_at),
+            )
+            rec.next_run_at = nxt.isoformat()
+        except Exception as e:
+            rec.status = "error"
+            rec.last_error = f"next_run: {e}"[:300]
+            self.schedules.upsert(rec)
+            self.schedules.append_run(
+                schedule_id=rec.id,
+                trigger=trigger,
+                outcome="error",
+                detail=rec.last_error or "",
+            )
+            return
+
+        rec.status = "active"
+        self.schedules.upsert(rec)
+        self.schedules.append_run(
+            schedule_id=rec.id,
+            trigger=trigger,
+            outcome="ok",
+            detail=f"next={rec.next_run_at}",
+        )
+
+    async def _schedule_notify_home(self, text: str) -> None:
+        body = sanitize_for_discord((text or "").strip(), rewrite_tables=True)
+        if not body:
+            return
+        dest = None
+        homes = self.settings.homes
+        if homes:
+            try:
+                dest = await self._get_thread_home_channel(homes[0].guild_id)
+            except RuntimeError:
+                dest = None
+        if dest is None:
+            logger.warning("schedule notify: no home channel")
+            return
+        try:
+            await dest.send(body[:1900])
+        except discord.HTTPException as e:
+            logger.warning("schedule notify failed: %s", e)
+
+    async def _schedule_redmine_note(self, rec: ScheduleRecord) -> None:
+        action = rec.action or {}
+        try:
+            issue_id = int(action.get("issue_id") or 8066)
+        except (TypeError, ValueError):
+            issue_id = 8066
+        text = str(action.get("text") or "").strip() or f"Schedule `{rec.id}` fired."
+        stamp = "schedules"
+        notes = wrap_collapse(
+            title=f"Schedule fire · maestro · {stamp}",
+            body=(
+                f"h3. What\n\n* Schedule `@{rec.id}@` ({rec.name}) fired.\n\n"
+                f"h3. Result\n\n* {text}\n"
+            ),
+        )
+        cfg = self._redmine_config()
+        client = RedmineNotesClient(cfg)
+        await client.add_note(issue_id, notes)
+
+    async def _schedule_run_script(self, rec: ScheduleRecord) -> None:
+        action = rec.action or {}
+        path = resolve_script_path(
+            self.settings.repo_root, str(action.get("script") or "")
+        )
+        if path.suffix == ".py":
+            cmd = ["python3", str(path)]
+        else:
+            cmd = ["bash", str(path)]
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=str(self.settings.repo_root),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=300)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise TimeoutError(f"schedule script timed out: {path.name}")
+        if proc.returncode != 0:
+            err = (stderr_b or b"").decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"script exit {proc.returncode}: {err}")
+
+    async def _finish_schedule_thread_turn(
+        self,
+        schedule_id: str,
+        *,
+        ca_result: CursorAgentResult | None,
+        cancelled: bool,
+        timed_out: bool,
+        guild_id: int | None,
+    ) -> None:
+        """Parse DONE/STOP / advance after a thread_prompt inject."""
+        rec = self.schedules.get(schedule_id)
+        if rec is None:
+            return
+        if cancelled or timed_out:
+            rec.status = "active"
+            rec.running_since = None
+            rec.last_error = "cancelled" if cancelled else "timeout"
+            self.schedules.upsert(rec)
+            self.schedules.append_run(
+                schedule_id=schedule_id,
+                trigger="tick",
+                outcome="skip",
+                detail=rec.last_error or "",
+            )
+            return
+
+        if ca_result is not None:
+            decision = classify_token_exhaustion(ca_result)
+            if decision.exhausted:
+                await self._maybe_alert_token_exhausted(
+                    ca_result, guild_id=guild_id
+                )
+                rec.status = "active"
+                rec.running_since = None
+                rec.last_error = f"quota:{decision.reason}"
+                # Keep next_run_at so it retries on a later tick (re-due soon).
+                rec.next_run_at = utc_now_iso()
+                self.schedules.upsert(rec)
+                self.schedules.append_run(
+                    schedule_id=schedule_id,
+                    trigger="tick",
+                    outcome="quota",
+                    detail=decision.reason or "quota",
+                )
+                return
+
+        stdout = (ca_result.stdout if ca_result else "") or ""
+        signal = parse_schedule_signals(stdout)
+        if signal:
+            reason = extract_signal_reason(stdout, signal)
+            await self._schedule_after_success(
+                rec, trigger="tick", signal=signal, reason=reason
+            )
+            return
+        await self._schedule_after_success(rec, trigger="tick", signal=None)
+
+    def _format_schedule_line(self, rec: ScheduleRecord) -> str:
+        return (
+            f"{rec.id}  {rec.status:7}  {rec.how:22}  "
+            f"{str(rec.action.get('kind') or '?'):14}  "
+            f"next={rec.next_run_at or '-'}  {rec.name}"
+        )
+
+    async def _schedule_cmd_list(self, interaction: discord.Interaction) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        rows = self.schedules.list()
+        if not rows:
+            await interaction.response.send_message(
+                "No schedules in `data/schedules/registry.json`.", ephemeral=True
+            )
+            return
+        lines = [self._format_schedule_line(r) for r in rows]
+        body = "```\n" + "\n".join(lines[:40]) + "\n```"
+        await interaction.response.send_message(body[:1900], ephemeral=True)
+
+    async def _schedule_cmd_next(self, interaction: discord.Interaction) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        rows = sorted(
+            [r for r in self.schedules.list() if r.enabled and r.status != "paused"],
+            key=lambda r: parse_utc(r.next_run_at)
+            or datetime.max.replace(tzinfo=timezone.utc),
+        )[:10]
+        if not rows:
+            await interaction.response.send_message("No upcoming schedules.", ephemeral=True)
+            return
+        lines = [self._format_schedule_line(r) for r in rows]
+        await interaction.response.send_message(
+            "```\n" + "\n".join(lines) + "\n```", ephemeral=True
+        )
+
+    async def _schedule_cmd_set_status(
+        self,
+        interaction: discord.Interaction,
+        schedule_id: str,
+        status: str,
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        rec = self.schedules.get(schedule_id.strip())
+        if rec is None:
+            await interaction.response.send_message(
+                f"Unknown schedule `{schedule_id}`.", ephemeral=True
+            )
+            return
+        if status == "active" and rec.status == "running":
+            await interaction.response.send_message(
+                f"`{rec.id}` is running; wait or remove.", ephemeral=True
+            )
+            return
+        rec.status = status  # type: ignore[assignment]
+        if status == "active":
+            rec.enabled = True
+            if not rec.next_run_at:
+                try:
+                    rec.next_run_at = compute_next_run(rec.when, now=utc_now()).isoformat()
+                except Exception:
+                    pass
+        self.schedules.upsert(rec)
+        await interaction.response.send_message(
+            f"**Schedule** `{rec.id}` → `{status}`.", ephemeral=True
+        )
+
+    async def _schedule_cmd_remove(
+        self, interaction: discord.Interaction, schedule_id: str
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        rec = self.schedules.remove(schedule_id.strip())
+        if rec is None:
+            await interaction.response.send_message(
+                f"Unknown schedule `{schedule_id}`.", ephemeral=True
+            )
+            return
+        self.schedules.append_run(
+            schedule_id=rec.id, trigger="manual", outcome="deleted", detail="slash remove"
+        )
+        await interaction.response.send_message(
+            f"**Removed** schedule `{rec.id}`.", ephemeral=True
+        )
+
+    async def _schedule_cmd_run(
+        self, interaction: discord.Interaction, schedule_id: str
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        rec = self.schedules.get(schedule_id.strip())
+        if rec is None:
+            await interaction.response.send_message(
+                f"Unknown schedule `{schedule_id}`.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=False)
+        try:
+            await self._fire_schedule(rec, trigger="manual")
+            await interaction.followup.send(f"**Ran** `{rec.id}` (manual).", ephemeral=True)
+        except Exception as e:
+            await interaction.followup.send(
+                f"**Run failed** `{rec.id}` · `{type(e).__name__}: {e}`",
+                ephemeral=True,
+            )
+
+    async def _schedule_cmd_add(
+        self,
+        interaction: discord.Interaction,
+        *,
+        name: str,
+        how: str,
+        action: str,
+        text: str,
+        thread_id: str,
+        issue_id: int | None,
+        script: str,
+        max_runs: int | None,
+        after: str,
+    ) -> None:
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        try:
+            when = parse_how(how)
+            # min interval for every
+            if when.get("kind") == "every":
+                delta = parse_interval(str(when.get("every") or ""))
+                if delta.total_seconds() < self.settings.schedules_min_interval_seconds:
+                    raise ValueError(
+                        f"every interval below min "
+                        f"{self.settings.schedules_min_interval_seconds}s"
+                    )
+            action_kind = (action or "").strip().casefold()
+            action_obj: dict = {"kind": action_kind}
+            if action_kind == "thread_prompt":
+                tid = (thread_id or "").strip()
+                if not tid:
+                    # default to current persist thread if inside one
+                    ch = interaction.channel
+                    if isinstance(ch, discord.Thread) and self.sessions.get_active(ch.id):
+                        tid = str(ch.id)
+                if not tid:
+                    raise ValueError("thread_prompt needs thread_id (or run inside a persist thread)")
+                if not text.strip():
+                    raise ValueError("thread_prompt needs text/prompt")
+                action_obj["thread_id"] = tid
+                action_obj["prompt"] = text.strip()
+            elif action_kind == "discord_post":
+                if not text.strip():
+                    raise ValueError("discord_post needs text")
+                action_obj["channel"] = "home"
+                action_obj["text"] = text.strip()
+            elif action_kind == "redmine_note":
+                if not text.strip():
+                    raise ValueError("redmine_note needs text")
+                action_obj["issue_id"] = int(issue_id or 8066)
+                action_obj["text"] = text.strip()
+            elif action_kind == "script":
+                if not script.strip():
+                    raise ValueError("script needs script= path under scripts/schedules/")
+                resolve_script_path(self.settings.repo_root, script.strip())
+                action_obj["script"] = script.strip()
+            else:
+                raise ValueError(f"unknown action: {action_kind}")
+
+            until = None
+            if max_runs is not None or (after or "").strip():
+                until = {"kind": "signal", "token": DONE_TOKEN}
+                if max_runs is not None:
+                    until["max_runs"] = int(max_runs)
+                if (after or "").strip():
+                    dt = parse_utc(after.strip())
+                    if dt is None:
+                        raise ValueError(f"bad after ISO: {after!r}")
+                    until["after"] = dt.isoformat()
+            elif action_kind == "thread_prompt":
+                # default ceiling for watches
+                until = {
+                    "kind": "signal",
+                    "token": DONE_TOKEN,
+                    "max_runs": 48,
+                }
+
+            nxt = compute_next_run(when, now=utc_now())
+            sid = new_schedule_id()
+            rec = ScheduleRecord(
+                id=sid,
+                name=(name or sid).strip()[:80],
+                enabled=True,
+                status="active",
+                tz="UTC",
+                how=how_from_when(when),
+                when=when,
+                action=action_obj,
+                until=until,
+                last_run_at=None,
+                next_run_at=nxt.isoformat(),
+                running_since=None,
+                created_by=int(interaction.user.id),
+                created_at=utc_now_iso(),
+            )
+            self.schedules.upsert(rec)
+            self.schedules.append_run(
+                schedule_id=sid, trigger="manual", outcome="ok", detail="created"
+            )
+        except Exception as e:
+            await interaction.response.send_message(
+                f"**Add failed** · `{type(e).__name__}: {e}`", ephemeral=True
+            )
+            return
+        await interaction.response.send_message(
+            f"**Added** `{rec.id}` · `{rec.how}` · `{action_kind}` · "
+            f"next `{rec.next_run_at}`",
+            ephemeral=True,
+        )
 
     def _is_allowed(self, user_id: int) -> bool:
         return self.settings.is_allowed_user(user_id)
@@ -1449,6 +2048,94 @@ class MaestroBot(discord.Client):
             focus: str | None = None,
         ) -> None:
             await bot._run_debate_slash(interaction, focus=focus or "")
+
+        schedule = app_commands.Group(
+            name="schedule",
+            description="Durable Maestro schedules (UTC, restart-safe)",
+        )
+
+        @schedule.command(name="list", description="List schedules")
+        async def schedule_list_cmd(interaction: discord.Interaction) -> None:
+            await bot._schedule_cmd_list(interaction)
+
+        @schedule.command(name="next", description="Show next due schedules")
+        async def schedule_next_cmd(interaction: discord.Interaction) -> None:
+            await bot._schedule_cmd_next(interaction)
+
+        @schedule.command(name="add", description="Add a schedule")
+        @app_commands.describe(
+            name="Short name",
+            how="e.g. every m:30 | at dow:mon h:9 m:0 | in d:10 | on 2026-12-01T09:00",
+            action="Action kind",
+            text="Prompt (thread_prompt) or Discord/Redmine text",
+            thread_id="Persist thread id (required for thread_prompt)",
+            issue_id="Redmine issue id (redmine_note; default 8066)",
+            script="Script under scripts/schedules/ (script action)",
+            max_runs="Optional until.max_runs ceiling",
+            after="Optional until.after ISO UTC",
+        )
+        @app_commands.choices(
+            action=[
+                app_commands.Choice(name="discord_post", value="discord_post"),
+                app_commands.Choice(name="redmine_note", value="redmine_note"),
+                app_commands.Choice(name="script", value="script"),
+                app_commands.Choice(name="thread_prompt", value="thread_prompt"),
+            ]
+        )
+        async def schedule_add_cmd(
+            interaction: discord.Interaction,
+            name: str,
+            how: str,
+            action: app_commands.Choice[str],
+            text: str | None = None,
+            thread_id: str | None = None,
+            issue_id: int | None = None,
+            script: str | None = None,
+            max_runs: int | None = None,
+            after: str | None = None,
+        ) -> None:
+            await bot._schedule_cmd_add(
+                interaction,
+                name=name,
+                how=how,
+                action=action.value if isinstance(action, app_commands.Choice) else str(action),
+                text=text or "",
+                thread_id=thread_id or "",
+                issue_id=issue_id,
+                script=script or "",
+                max_runs=max_runs,
+                after=after or "",
+            )
+
+        @schedule.command(name="pause", description="Pause a schedule")
+        @app_commands.describe(schedule_id="Schedule id")
+        async def schedule_pause_cmd(
+            interaction: discord.Interaction, schedule_id: str
+        ) -> None:
+            await bot._schedule_cmd_set_status(interaction, schedule_id, "paused")
+
+        @schedule.command(name="resume", description="Resume a paused schedule")
+        @app_commands.describe(schedule_id="Schedule id")
+        async def schedule_resume_cmd(
+            interaction: discord.Interaction, schedule_id: str
+        ) -> None:
+            await bot._schedule_cmd_set_status(interaction, schedule_id, "active")
+
+        @schedule.command(name="remove", description="Delete a schedule")
+        @app_commands.describe(schedule_id="Schedule id")
+        async def schedule_remove_cmd(
+            interaction: discord.Interaction, schedule_id: str
+        ) -> None:
+            await bot._schedule_cmd_remove(interaction, schedule_id)
+
+        @schedule.command(name="run", description="Force-run a schedule now")
+        @app_commands.describe(schedule_id="Schedule id")
+        async def schedule_run_cmd(
+            interaction: discord.Interaction, schedule_id: str
+        ) -> None:
+            await bot._schedule_cmd_run(interaction, schedule_id)
+
+        self.tree.add_command(schedule)
 
         @self.tree.command(
             name="stop_ca",
@@ -2951,6 +3638,13 @@ class MaestroBot(discord.Client):
             try:
                 channel = await self.fetch_channel(thread_id)
             except discord.HTTPException:
+                try:
+                    self.schedules.remove_for_thread(thread_id)
+                except Exception:
+                    logger.exception(
+                        "schedule cleanup on missing channel failed thread=%s",
+                        thread_id,
+                    )
                 self.sessions.close(thread_id)
                 return
         if not isinstance(channel, discord.Thread):
@@ -2960,8 +3654,12 @@ class MaestroBot(discord.Client):
         is_debate = debate_focus is not None
         doc_note = parse_doc_thread_end_job(text)
         is_doc_end = doc_note is not None
+        schedule_job = parse_schedule_job(text)
+        schedule_id = schedule_job[0] if schedule_job else None
         if is_doc_end:
             text = build_doc_thread_end_prompt(doc_note or "")
+        elif schedule_job is not None:
+            text = schedule_job[1]
         self._last_thread_text[thread_id] = text
         if not is_debate:
             self._track_mentioned_issues(thread_id, text)
@@ -2980,6 +3678,12 @@ class MaestroBot(discord.Client):
             preview = status_preview(text, file_count=0)
             busy_line = (
                 f"**Busy** · doc check → thread_end clean:Yes · "
+                f"`{rec.cursor_model or CURSOR_MODEL_AUTO}`…\n> {preview}"
+            )
+        elif schedule_id:
+            preview = status_preview(text, file_count=file_count)
+            busy_line = (
+                f"**Busy** · schedule `{schedule_id}` · "
                 f"`{rec.cursor_model or CURSOR_MODEL_AUTO}`…\n> {preview}"
             )
         else:
@@ -3120,6 +3824,8 @@ class MaestroBot(discord.Client):
         doc_end_ok = False
         doc_end_quota = False
         ca_result: CursorAgentResult | None = None
+        schedule_cancelled = False
+        schedule_timed_out = False
         try:
             ca_result = await self._run_ca_core(
                 text=text,
@@ -3166,8 +3872,10 @@ class MaestroBot(discord.Client):
             if not doc_end_quota:
                 doc_end_ok = True
         except AgentCancelled:
+            schedule_cancelled = True
             logger.info("persist resume stopped thread=%s agent=%s", thread_id, rec.agent)
         except TimeoutError as e:
+            schedule_timed_out = True
             # Hard kill of agent must not drain the next busy prompt.
             _was_busy, dropped = await self.thread_queues.drop_pending(thread_id)
             logger.warning(
@@ -3230,6 +3938,26 @@ class MaestroBot(discord.Client):
                 )
             if self._thread_slots.get(thread_id) is slot:
                 self._thread_slots.pop(thread_id, None)
+
+        if schedule_id:
+            try:
+                guild_id = None
+                guild = getattr(channel, "guild", None)
+                if guild is not None:
+                    guild_id = int(getattr(guild, "id", 0) or 0) or None
+                await self._finish_schedule_thread_turn(
+                    schedule_id,
+                    ca_result=ca_result,
+                    cancelled=schedule_cancelled,
+                    timed_out=schedule_timed_out,
+                    guild_id=guild_id,
+                )
+            except Exception:
+                logger.exception(
+                    "schedule finish failed id=%s thread=%s",
+                    schedule_id,
+                    thread_id,
+                )
 
         if is_doc_end:
             if not hasattr(self, "_doc_end_outcomes"):
@@ -3534,6 +4262,24 @@ class MaestroBot(discord.Client):
             thread_id, cancel_worker=cancel_queue_worker
         )
         self._thread_slots.pop(thread_id, None)
+        try:
+            removed = self.schedules.remove_for_thread(thread_id)
+            for r in removed:
+                self.schedules.append_run(
+                    schedule_id=r.id,
+                    trigger="thread_end",
+                    outcome="deleted",
+                    detail="thread_end cleanup; no reopen",
+                )
+            if removed:
+                logger.info(
+                    "schedules removed on thread_end thread=%s n=%s ids=%s",
+                    thread_id,
+                    len(removed),
+                    ",".join(x.id for x in removed),
+                )
+        except Exception:
+            logger.exception("schedule thread_end cleanup failed thread=%s", thread_id)
         self.sessions.close(thread_id)
         purge_thread_attachments(self.settings.state_dir, thread_id)
         purge_thread_outbound(self.settings.state_dir, thread_id)
@@ -4206,6 +4952,13 @@ class MaestroBot(discord.Client):
             self._idle_sweep_task = asyncio.create_task(
                 self._idle_sweep_loop(),
                 name="maestro-idle-sweep",
+            )
+        if self.settings.schedules_enabled and (
+            self._schedule_task is None or self._schedule_task.done()
+        ):
+            self._schedule_task = asyncio.create_task(
+                self._schedule_loop(),
+                name="maestro-schedule-loop",
             )
 
     async def on_ready(self) -> None:

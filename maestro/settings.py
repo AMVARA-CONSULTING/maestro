@@ -100,6 +100,11 @@ class Settings:
     debate_cursor_model: str = "gpt-5.6-sol"
     debate_max_rounds: int = 3
     debate_timeout_s: float = 600.0
+    #: Durable schedules ticker (#8524).
+    schedules_enabled: bool = True
+    schedules_tick_seconds: float = 60.0
+    schedules_min_interval_seconds: int = 60
+    schedules_stale_running_seconds: float = 7200.0
 
     @property
     def allowed_user_id(self) -> int:
@@ -532,6 +537,42 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         debate_timeout_s = 600.0
     if debate_timeout_s < 60.0:
         debate_timeout_s = 60.0
+    schedules_cfg = raw.get("schedules") if isinstance(raw.get("schedules"), dict) else {}
+    schedules_enabled = str(
+        os.environ.get("MAESTRO_SCHEDULES_ENABLED")
+        or schedules_cfg.get("enabled")
+        or "1"
+    ).strip().casefold() not in {"0", "false", "no", "off"}
+    try:
+        schedules_tick_seconds = float(
+            os.environ.get("MAESTRO_SCHEDULES_TICK_S")
+            or schedules_cfg.get("tick_seconds")
+            or 60
+        )
+    except (TypeError, ValueError):
+        schedules_tick_seconds = 60.0
+    if schedules_tick_seconds < 15.0:
+        schedules_tick_seconds = 15.0
+    try:
+        schedules_min_interval_seconds = int(
+            os.environ.get("MAESTRO_SCHEDULES_MIN_INTERVAL_S")
+            or schedules_cfg.get("min_interval_seconds")
+            or 60
+        )
+    except (TypeError, ValueError):
+        schedules_min_interval_seconds = 60
+    if schedules_min_interval_seconds < 30:
+        schedules_min_interval_seconds = 30
+    try:
+        schedules_stale_running_seconds = float(
+            os.environ.get("MAESTRO_SCHEDULES_STALE_RUNNING_S")
+            or schedules_cfg.get("stale_running_seconds")
+            or 7200
+        )
+    except (TypeError, ValueError):
+        schedules_stale_running_seconds = 7200.0
+    if schedules_stale_running_seconds < 300.0:
+        schedules_stale_running_seconds = 300.0
 
     homes = _load_homes(discord_cfg if isinstance(discord_cfg, dict) else {})
     primary = homes[0] if homes else DiscordHome(guild_id=0, channel_id=0)
@@ -634,4 +675,8 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         debate_cursor_model=debate_cursor_model,
         debate_max_rounds=debate_max_rounds,
         debate_timeout_s=debate_timeout_s,
+        schedules_enabled=schedules_enabled,
+        schedules_tick_seconds=schedules_tick_seconds,
+        schedules_min_interval_seconds=schedules_min_interval_seconds,
+        schedules_stale_running_seconds=schedules_stale_running_seconds,
     )

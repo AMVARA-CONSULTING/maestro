@@ -133,11 +133,40 @@ def test_format_block() -> None:
         author=SimpleNamespace(display_name="Luipy", id=7),
         channel=SimpleNamespace(id=99),
         attachments=[],
+        embeds=[],
     )
     body = _format_referenced_message_block(ref)  # type: ignore[arg-type]
     assert body.startswith(_REF_BLOCK_MARKER)
     assert "message_id: 42" in body
     assert "…(truncated)" in body
+
+
+def test_format_block_includes_embeds_when_content_empty() -> None:
+    embed = SimpleNamespace(
+        title="CMDIP APP · host down",
+        description="amvara8 unreachable via howtocmdip",
+        fields=[
+            SimpleNamespace(name="Host", value="cmdip-app-1"),
+            SimpleNamespace(name="Detail", value="timeout after 30s"),
+        ],
+        footer=SimpleNamespace(text="CMDIP monitor"),
+    )
+    ref = SimpleNamespace(
+        id=99,
+        content="",
+        author=SimpleNamespace(display_name="CMDIP APP", id=1),
+        channel=SimpleNamespace(id=55),
+        attachments=[],
+        embeds=[embed],
+    )
+    body = _format_referenced_message_block(ref)  # type: ignore[arg-type]
+    assert "(no text; see embeds below)" in body
+    assert "embeds:" in body
+    assert "embed[1]:" in body
+    assert "title: CMDIP APP · host down" in body
+    assert "amvara8 unreachable" in body
+    assert "field Host: cmdip-app-1" in body
+    assert "footer: CMDIP monitor" in body
 
 
 def main() -> int:
@@ -148,6 +177,7 @@ def main() -> int:
     test_wake_reply_to_someone_else_with_maestro_mention()
     test_merge_reply_block()
     test_format_block()
+    test_format_block_includes_embeds_when_content_empty()
     print("ok")
     return 0
 

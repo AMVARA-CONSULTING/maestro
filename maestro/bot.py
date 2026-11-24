@@ -242,6 +242,8 @@ Then 2-5 short bullets of concrete outcomes (what changed and the result). Prefe
 
 
 _REF_CONTENT_MAX = 4000
+_REF_EMBEDS_MAX = 6000
+_REF_EMBED_FIELD_VALUE_MAX = 500
 _REF_BLOCK_MARKER = "### Replied Discord message"
 
 
@@ -335,6 +337,55 @@ async def _resolve_referenced_message(
     return fetched if isinstance(fetched, discord.Message) else None
 
 
+def _format_embed_text(embed: object) -> list[str]:
+    """Flatten one Discord embed into plain lines (title / description / fields)."""
+    lines: list[str] = []
+    title = (getattr(embed, "title", None) or "").strip()
+    if title:
+        lines.append(f"title: {title}")
+    description = (getattr(embed, "description", None) or "").strip()
+    if description:
+        lines.append("description:")
+        lines.append(description)
+    fields = getattr(embed, "fields", None) or ()
+    for field in fields:
+        name = (getattr(field, "name", None) or "").strip() or "(field)"
+        value = (getattr(field, "value", None) or "").strip()
+        if len(value) > _REF_EMBED_FIELD_VALUE_MAX:
+            value = value[:_REF_EMBED_FIELD_VALUE_MAX].rstrip() + "…"
+        if name or value:
+            lines.append(f"field {name}: {value}")
+    footer = getattr(embed, "footer", None)
+    footer_text = (getattr(footer, "text", None) or "").strip() if footer else ""
+    if footer_text:
+        lines.append(f"footer: {footer_text}")
+    return lines
+
+
+def _format_message_embeds(ref_msg: discord.Message) -> str:
+    """Plain-text dump of message embeds for agent inject (capped)."""
+    embeds = getattr(ref_msg, "embeds", None) or ()
+    if not embeds:
+        return ""
+    chunks: list[str] = []
+    total = 0
+    for i, embed in enumerate(embeds, start=1):
+        body_lines = _format_embed_text(embed)
+        if not body_lines:
+            continue
+        header = f"embed[{i}]:"
+        block = "\n".join([header, *body_lines])
+        if total and total + len(block) + 2 > _REF_EMBEDS_MAX:
+            chunks.append("…(embeds truncated)")
+            break
+        chunks.append(block)
+        total += len(block) + 2
+        if total >= _REF_EMBEDS_MAX:
+            chunks.append("…(embeds truncated)")
+            break
+    return "\n\n".join(chunks)
+
+
 def _format_referenced_message_block(
     ref_msg: discord.Message,
     *,
@@ -345,6 +396,7 @@ def _format_referenced_message_block(
     content = (ref_msg.content or "").strip()
     if len(content) > _REF_CONTENT_MAX:
         content = content[:_REF_CONTENT_MAX].rstrip() + "\n…(truncated)"
+    embeds_text = _format_message_embeds(ref_msg)
     ch = getattr(ref_msg, "channel", None)
     channel_id = getattr(ch, "id", None) or "?"
     lines = [
@@ -355,8 +407,10 @@ def _format_referenced_message_block(
         f"channel_id: {channel_id}",
         "",
         "content:",
-        content or "(no text)",
+        content or ("(no text; see embeds below)" if embeds_text else "(no text)"),
     ]
+    if embeds_text:
+        lines.extend(["", "embeds:", embeds_text])
     if saved:
         attach_block = format_attached_files_block(saved)
         if attach_block:

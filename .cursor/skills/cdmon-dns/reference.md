@@ -4,10 +4,10 @@
 
 | File | Role |
 |------|------|
-| `config/dns/providers.json` | Provider adapters (`cdmon` ready, `joker` stub) |
+| `config/dns/providers.json` | Provider adapters (`cdmon` ready; `joker` soft-deleted) |
 | `config/dns/accounts.json` | Account ids, provider link, env var names, aliases |
 
-Secrets: `.env` only (`CDMON_API_KEY` = Luipy/`cdmon-1`, `CDMON_API_KEY_2` = AMVARA/`cdmon-2`, `JOKER_*`). Never Discord. **Never mix** Luipy and AMVARA accounts.
+Secrets: `.env` only (`CDMON_API_KEY` = Luipy/`cdmon-1`, `CDMON_API_KEY_2` = AMVARA/`cdmon-2`). Never Discord. **Never mix** Luipy and AMVARA accounts. joker is soft-deleted (`accounts --all`).
 
 ```bash
 python3 /root/bots/maestro/scripts/cdmon_dns.py accounts
@@ -161,6 +161,6 @@ Ask Luipy for sanitized docs/examples if any of the above blocks a real change.
 
 Script path: `/root/bots/maestro/scripts/cdmon_dns.py`
 
-## joker.com
+## joker.com (soft-deleted)
 
-Provider status `stub` in `providers.json`. CLI refuses ops until a verified adapter and credentials exist. Do not invent DMAPI endpoints.
+Provider and account marked `soft_deleted` in the registry (2026-11-24). Hidden from default `accounts`. Re-enable later with confirmed API docs + credentials. Do not invent DMAPI endpoints.

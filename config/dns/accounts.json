@@ -27,16 +27,17 @@
       "id": "joker-1",
       "provider": "joker",
       "owner": "pending",
-      "label": "joker.com account 1 (pending)",
+      "label": "joker.com account 1 (soft-deleted)",
       "env_api_key": "JOKER_API_KEY",
       "env_extra": {
         "username": "JOKER_USERNAME",
         "password": "JOKER_PASSWORD"
       },
-      "aliases": ["joker", "joker1"],
+      "aliases": [],
       "active": false,
+      "soft_deleted": true,
       "scope": "pending",
-      "notes": "Placeholder. Provider stub until API contract + credentials land."
+      "notes": "Soft-deleted 2026-11-24. Deferred; re-enable later with API docs + credentials. Not listed by default."
     }
   ]
 }

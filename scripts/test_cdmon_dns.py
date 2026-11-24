@@ -80,6 +80,32 @@ class AccountRegistryTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             m.ensure_provider_ready(account, provider)
 
+    def test_soft_deleted_hidden(self) -> None:
+        reg = {
+            "default_account": "cdmon-1",
+            "accounts": [
+                {
+                    "id": "cdmon-1",
+                    "provider": "cdmon",
+                    "env_api_key": "CDMON_API_KEY",
+                    "aliases": ["1"],
+                    "active": True,
+                },
+                {
+                    "id": "joker-1",
+                    "provider": "joker",
+                    "env_api_key": "JOKER_API_KEY",
+                    "aliases": [],
+                    "active": False,
+                    "soft_deleted": True,
+                },
+            ],
+        }
+        live = m.list_account_entries(reg, include_deleted=False)
+        self.assertEqual([a["id"] for a in live], ["cdmon-1"])
+        with self.assertRaises(SystemExit):
+            m.resolve_account("joker-1", registry=reg)
+
     def test_owner_aliases(self) -> None:
         reg = {
             "default_account": "cdmon-1",

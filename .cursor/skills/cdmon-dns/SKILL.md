@@ -1,20 +1,20 @@
 ---
 name: cdmon-dns
 description: >-
-  Manage Luipy DNS across multiple registrar accounts (cdmon ×2 ready; joker.com
-  stub) via Maestro CLI. Use when Luipy asks to list domains/zones, list or change
-  DNS records (A/CNAME/TXT), dry-run a DNS change, verify a record, pick a DNS
-  account, or operate CDMON / joker DNS from Maestro.
+  Manage Luipy/AMVARA DNS on cdmon via Maestro CLI (two accounts, never mix).
+  Use when Luipy asks to list domains/zones, list or change DNS records
+  (A/CNAME/TXT), dry-run a DNS change, verify a record, pick a DNS account, or
+  operate CDMON DNS from Maestro. joker.com is soft-deleted / deferred.
 ---
 
-# Multi-account DNS (cdmon + joker stub)
+# Multi-account DNS (cdmon Luipy + AMVARA)
 
 Not an MCP server. **Maestro skill + helper CLI** on lu-zero.
 
 | Layer | Role |
 |-------|------|
 | Skill + `reference.md` | When/how agents operate DNS safely |
-| `config/dns/providers.json` | Provider adapters (cdmon ready, joker stub) — no secrets |
+| `config/dns/providers.json` | Provider adapters (cdmon ready; joker soft-deleted) — no secrets |
 | `config/dns/accounts.json` | Account instances (id, provider, env var name) — no secrets |
 | `scripts/cdmon_dns.py` | List accounts/zones/records, add, update, dry-run |
 | `.env` per-account keys | Secrets (never Discord) |
@@ -27,7 +27,8 @@ Not an MCP server. **Maestro skill + helper CLI** on lu-zero.
 |---------|-------|---------|-----------|
 | `cdmon-1` (aliases: `luipy`, `1`) | **Luipy** | Luipy personal / Luipy-project DNS | AMVARA domains, AMVARA tickets, AMVARA hosts |
 | `cdmon-2` (aliases: `amvara`, `2`) | **AMVARA** | AMVARA domains / AMVARA-project DNS | Luipy personal zones |
-| `joker-1` | pending | stub | live ops |
+
+`joker-1` / provider `joker` are **soft-deleted** (deferred). Hidden from `accounts` unless `accounts --all`. Do not operate joker until Luipy re-enables it.
 
 **NEVER mix.** Do not list, create, or update a Luipy zone with `--account cdmon-2` / `amvara`, and do not touch AMVARA zones with `--account cdmon-1` / `luipy`. If unsure which account owns a domain: ask Luipy, or run `zones` on the **matching** account only (not both “just in case”).
 
@@ -35,11 +36,11 @@ Default account remains `cdmon-1` (Luipy). For AMVARA work, agents **must** pass
 
 ## When to use
 
-- Luipy asks about **cdmon**, **CDMON**, **joker**, **DNS** accounts/zones/records, apex/`@`, TXT verification, or changing an A/CNAME target.
+- Luipy asks about **cdmon**, **CDMON**, **DNS** accounts/zones/records, apex/`@`, TXT verification, or changing an A/CNAME target.
 - Need a **dry-run** of a DNS create/update before a live mutation.
 - Need to know **which account** holds a domain (`accounts` then `zones` per account).
 
-Do **not** invent endpoints. joker is a **stub** until Luipy supplies docs + credentials. If docs are incomplete, ask Luipy for the missing section (never for the API key in chat).
+Do **not** invent endpoints. If docs are incomplete, ask Luipy for the missing section (never for the API key in chat).
 
 ## Credentials (host only)
 
@@ -47,7 +48,6 @@ Do **not** invent endpoints. joker is a **stub** until Luipy supplies docs + cre
 |---------|------------|-------|
 | `CDMON_API_KEY` | `cdmon-1` (default) | Luipy |
 | `CDMON_API_KEY_2` | `cdmon-2` | AMVARA |
-| `JOKER_API_KEY` (+ optional `JOKER_USERNAME` / `JOKER_PASSWORD`) | `joker-1` | pending (stub) |
 
 Load from process env or `/root/bots/maestro/.env`. **Never** print, log, commit, or post keys to Discord.
 
@@ -72,22 +72,21 @@ Marketing pages mentioning `Authorization: Bearer` / `https://api.cdmon.com/v1/�
 
 **AAAA / MX / SRV / CAA:** listing may show various types; official create/edit/delete text only documents **A, CNAME, TXT**. Do not claim write support for other types unless Luipy supplies confirming docs.
 
-**joker.com:** no live calls until adapter + docs land. CLI refuses with a clear stub message.
-
 Details + examples: `reference.md` in this skill directory.
 
 ## CLI (preferred)
 
 ```bash
 python3 /root/bots/maestro/scripts/cdmon_dns.py accounts
+python3 /root/bots/maestro/scripts/cdmon_dns.py accounts --all
 python3 /root/bots/maestro/scripts/cdmon_dns.py --account cdmon-1 status getdnsrecords
 python3 /root/bots/maestro/scripts/cdmon_dns.py --account cdmon-1 zones
-python3 /root/bots/maestro/scripts/cdmon_dns.py -a cdmon2 zones
+python3 /root/bots/maestro/scripts/cdmon_dns.py -a amvara zones
 python3 /root/bots/maestro/scripts/cdmon_dns.py list example.com
 python3 /root/bots/maestro/scripts/cdmon_dns.py list example.com --host @ --type A
 ```
 
-`--account` / `-a` accepts **id or alias** (`cdmon`, `cdmon1`, `1`, `cdmon2`, `2`, `joker`, …). Omit → `default_account` from `accounts.json` (`cdmon-1`).
+`--account` / `-a` accepts **id or alias** (`cdmon`, `cdmon1`, `1`, `luipy`, `cdmon2`, `2`, `amvara`, …). Omit → `default_account` from `accounts.json` (`cdmon-1`).
 
 ### Create A (dry-run first)
 
@@ -132,7 +131,7 @@ python3 /root/bots/maestro/scripts/cdmon_dns.py add example.com \
 7. **No secrets on Discord.** Never echo API keys or `.env` values.
 8. **No live DNS mutations** during skill install / self-tests. Mock or read-only only.
 9. **Do not spam the API.** Minimum calls. Stop when the answer is found. No polling loops. No retry storms.
-10. **Do not call joker** until the stub is replaced with a verified adapter.
+10. **Ignore soft-deleted providers** (joker) until Luipy re-enables them.
 
 ## Verification after a live change
 
@@ -152,7 +151,7 @@ Propagation can lag TTL; report both API and dig results.
 |---------|--------------|--------|
 | Missing key exit | Env var for that account unset | Ask Luipy to place the key in host `.env`; never request it in Discord |
 | Unknown account | Bad `--account` | `accounts` and use id/alias |
-| Provider stub exit | joker (or other) not wired | Wait for docs + credentials; do not invent API |
+| Soft-deleted account | joker deferred | Wait for Luipy to re-enable; do not invent API |
 | HTTP 403 / status ko auth | Bad/revoked key | Confirm key in registrar panel; regenerate only if Luipy asks |
 | Validation / type rejected | Unsupported type or bad host/TTL | Stick to A/CNAME/TXT; check apex `@` |
 | Ambiguous update exit 5 | Several same host+type | Pass `--match-destination` |
@@ -164,7 +163,7 @@ Propagation can lag TTL; report both API and dig results.
 If authentication, identifiers, pagination, rate limits, or type-specific fields are unclear:
 
 - Ask Luipy for the **missing doc section** or a sanitized request/response example.
-- Distinguish **confirmed** (cdmon Blueprint + this skill) from **unresolved** (joker).
+- Distinguish **confirmed** (cdmon Blueprint + this skill) from **deferred** (joker soft-deleted).
 - Never ask for the raw API key in Discord.
 
 ## Related

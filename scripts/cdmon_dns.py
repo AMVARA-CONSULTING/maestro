@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Maestro CLI for multi-account DNS (cdmon ready; joker stub).
+"""Maestro CLI for multi-account DNS (cdmon Luipy + AMVARA).
 
 cdmon contract (API Blueprint):
   Base: https://api-domains.cdmon.services/api-domains/
@@ -9,6 +9,8 @@ cdmon contract (API Blueprint):
 Account registry (no secrets):
   /root/bots/maestro/config/dns/providers.json
   /root/bots/maestro/config/dns/accounts.json
+
+joker.com is soft-deleted in the registry (deferred). Use accounts --all to see it.
 
 Secrets live in process env or /root/bots/maestro/.env (env var name per account).
 Never prints or logs API keys.
@@ -89,28 +91,51 @@ def load_accounts_registry(path: Path = ACCOUNTS_PATH) -> dict[str, Any]:
     return raw
 
 
-def list_account_entries(registry: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def _is_soft_deleted(entry: dict[str, Any]) -> bool:
+    return bool(entry.get("soft_deleted"))
+
+
+def list_account_entries(
+    registry: dict[str, Any] | None = None,
+    *,
+    include_deleted: bool = False,
+) -> list[dict[str, Any]]:
     reg = registry if registry is not None else load_accounts_registry()
     accounts = reg.get("accounts")
     if not isinstance(accounts, list):
         return []
-    return [a for a in accounts if isinstance(a, dict) and a.get("id")]
+    out: list[dict[str, Any]] = []
+    for a in accounts:
+        if not isinstance(a, dict) or not a.get("id"):
+            continue
+        if _is_soft_deleted(a) and not include_deleted:
+            continue
+        out.append(a)
+    return out
 
 
 def resolve_account(
     selector: str | None,
     *,
     registry: dict[str, Any] | None = None,
+    allow_deleted: bool = False,
 ) -> dict[str, Any]:
-    """Resolve account by id or alias. None → default_account."""
+    """Resolve account by id or alias. None → default_account.
+
+    Soft-deleted accounts are hidden unless allow_deleted=True (or selected
+    explicitly by id with a clear soft-delete error).
+    """
     reg = registry if registry is not None else load_accounts_registry()
-    accounts = list_account_entries(reg)
-    if not accounts:
+    live = list_account_entries(reg, include_deleted=False)
+    all_accounts = list_account_entries(reg, include_deleted=True)
+    if not live and not all_accounts:
         raise SystemExit("DNS accounts registry is empty")
 
-    by_id = {str(a["id"]).strip(): a for a in accounts}
+    pool = all_accounts if allow_deleted else live
+    by_id_all = {str(a["id"]).strip(): a for a in all_accounts}
+    by_id = {str(a["id"]).strip(): a for a in pool}
     alias_map: dict[str, dict[str, Any]] = {}
-    for acc in accounts:
+    for acc in pool:
         aid = str(acc["id"]).strip()
         alias_map[aid.casefold()] = acc
         for alias in acc.get("aliases") or []:
@@ -121,15 +146,29 @@ def resolve_account(
         default_id = str(reg.get("default_account") or "").strip()
         if default_id and default_id in by_id:
             return by_id[default_id]
-        return accounts[0]
+        if not live:
+            raise SystemExit("No active DNS accounts (all soft-deleted?)")
+        return live[0]
 
     key = str(selector).strip().casefold()
     hit = alias_map.get(key)
     if hit is None:
-        known = ", ".join(sorted(by_id))
+        # Explicit id of a soft-deleted account → clear message
+        for acc in all_accounts:
+            if str(acc.get("id", "")).casefold() == key and _is_soft_deleted(acc):
+                raise SystemExit(
+                    f"DNS account {acc.get('id')!r} is soft-deleted (deferred). "
+                    f"Re-enable in config/dns/accounts.json when ready."
+                )
+        known = ", ".join(sorted(by_id)) or "(none)"
         raise SystemExit(
             f"Unknown DNS account {selector!r}. Known ids: {known}. "
             f"Run: python3 {Path(__file__).name} accounts"
+        )
+    if _is_soft_deleted(hit) and not allow_deleted:
+        raise SystemExit(
+            f"DNS account {hit.get('id')!r} is soft-deleted (deferred). "
+            f"Re-enable in config/dns/accounts.json when ready."
         )
     return hit
 
@@ -355,12 +394,13 @@ def build_create_fields(
     return fields
 
 
-def cmd_accounts(_args: argparse.Namespace) -> int:
+def cmd_accounts(args: argparse.Namespace) -> int:
     reg = load_accounts_registry()
     providers = load_providers()
     default_id = str(reg.get("default_account") or "")
+    include_deleted = bool(getattr(args, "all", False))
     rows: list[dict[str, Any]] = []
-    for acc in list_account_entries(reg):
+    for acc in list_account_entries(reg, include_deleted=include_deleted):
         prov = providers.get(str(acc.get("provider") or ""), {})
         rows.append(
             {
@@ -373,15 +413,21 @@ def cmd_accounts(_args: argparse.Namespace) -> int:
                 "env_api_key": acc.get("env_api_key"),
                 "aliases": acc.get("aliases") or [],
                 "active": bool(acc.get("active")),
+                "soft_deleted": _is_soft_deleted(acc),
                 "key_present": account_has_key(acc),
                 "default": str(acc.get("id")) == default_id,
                 "notes": acc.get("notes") or "",
             }
         )
+    hidden = 0
+    if not include_deleted:
+        hidden = len(list_account_entries(reg, include_deleted=True)) - len(rows)
     print_json(
         {
             "default_account": default_id,
             "accounts": rows,
+            "soft_deleted_hidden": hidden,
+            "hint": "pass --all to include soft-deleted accounts" if hidden else "",
             "providers_path": str(PROVIDERS_PATH),
             "accounts_path": str(ACCOUNTS_PATH),
         }
@@ -555,7 +601,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="cdmon_dns.py",
         description=(
             "Maestro multi-account DNS helper "
-            "(cdmon ready; joker stub). list / add / update + dry-run"
+            "(cdmon Luipy + AMVARA). list / add / update + dry-run"
         ),
     )
     p.add_argument(
@@ -572,7 +618,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("accounts", help="List DNS accounts/providers (no secrets)")
+    ac = sub.add_parser("accounts", help="List DNS accounts/providers (no secrets)")
+    ac.add_argument(
+        "--all",
+        action="store_true",
+        help="Include soft-deleted accounts (e.g. deferred joker)",
+    )
 
     st = sub.add_parser("status", help="Check if an API action endpoint is available")
     st.add_argument("action", help="e.g. getdnsrecords, creatednsrecords, domains/list → check")

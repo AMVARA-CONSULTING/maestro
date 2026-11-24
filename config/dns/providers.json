@@ -13,13 +13,14 @@
     },
     "joker": {
       "id": "joker",
-      "label": "joker.com DNS / DMAPI",
+      "label": "joker.com DNS / DMAPI (soft-deleted)",
       "kind": "joker_dmapi",
       "base_url": "",
       "auth": "pending",
       "mutable_types": [],
       "status": "stub",
-      "notes": "Adapter not wired. Await Luipy credentials + confirmed API docs. Do not invent endpoints."
+      "soft_deleted": true,
+      "notes": "Soft-deleted 2026-11-24. Adapter not wired. Re-enable later with confirmed API docs. Do not invent endpoints."
     }
   }
 }

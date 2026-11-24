@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from maestro.bot import (  # noqa: E402
     _REF_BLOCK_MARKER,
+    _embed_is_link_preview,
     _format_referenced_message_block,
     _merge_operator_text_with_reply,
     _message_addresses_bot,
@@ -143,8 +144,13 @@ def test_format_block() -> None:
 
 def test_format_block_includes_embeds_when_content_empty() -> None:
     embed = SimpleNamespace(
+        type="rich",
         title="CMDIP APP · host down",
         description="amvara8 unreachable via howtocmdip",
+        url=None,
+        image=None,
+        thumbnail=None,
+        video=None,
         fields=[
             SimpleNamespace(name="Host", value="cmdip-app-1"),
             SimpleNamespace(name="Detail", value="timeout after 30s"),
@@ -167,6 +173,36 @@ def test_format_block_includes_embeds_when_content_empty() -> None:
     assert "amvara8 unreachable" in body
     assert "field Host: cmdip-app-1" in body
     assert "footer: CMDIP monitor" in body
+    assert "http" not in body.casefold() or "amvara8" in body
+
+
+def test_skips_website_link_preview_cards() -> None:
+    card = SimpleNamespace(
+        type="rich",
+        title="AMVARA REDMINE",
+        description="Redmine",
+        url="https://redmine.amvara.de/issues/8066",
+        image=SimpleNamespace(url="https://redmine.amvara.de/og.png"),
+        thumbnail=SimpleNamespace(url="https://redmine.amvara.de/thumb.png"),
+        video=None,
+        fields=[],
+        footer=None,
+    )
+    assert _embed_is_link_preview(card) is True
+    ref = SimpleNamespace(
+        id=7,
+        content="https://redmine.amvara.de/issues/8066",
+        author=SimpleNamespace(display_name="Luipy", id=7),
+        channel=SimpleNamespace(id=1),
+        attachments=[],
+        embeds=[card],
+    )
+    body = _format_referenced_message_block(ref)  # type: ignore[arg-type]
+    assert "embeds:" not in body
+    assert "AMVARA REDMINE" not in body
+    assert "og.png" not in body
+    assert "content:" in body
+    assert "https://redmine.amvara.de/issues/8066" in body
 
 
 def main() -> int:
@@ -178,6 +214,7 @@ def main() -> int:
     test_merge_reply_block()
     test_format_block()
     test_format_block_includes_embeds_when_content_empty()
+    test_skips_website_link_preview_cards()
     print("ok")
     return 0
 

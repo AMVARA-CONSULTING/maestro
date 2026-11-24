@@ -337,8 +337,42 @@ async def _resolve_referenced_message(
     return fetched if isinstance(fetched, discord.Message) else None
 
 
+# Discord URL unfurls / website cards (skip). Keep app/bot embeds with fields
+# (e.g. CMDIP APP alerts). Never inject image/thumbnail/video URLs.
+_LINK_PREVIEW_EMBED_TYPES = frozenset(
+    {"link", "article", "image", "video", "gifv"}
+)
+
+
+def _embed_is_link_preview(embed: object) -> bool:
+    """True for Discord website cards / URL unfurls (not useful app alerts)."""
+    etype = (getattr(embed, "type", None) or "").strip().casefold()
+    if etype in _LINK_PREVIEW_EMBED_TYPES:
+        return True
+    fields = getattr(embed, "fields", None) or ()
+    if fields:
+        # Structured bot/app embeds (CMDIP, monitors, …).
+        return False
+    # Classic URL unfurl: Discord sets .url and rarely adds fields.
+    url = (getattr(embed, "url", None) or "").strip()
+    if url:
+        return True
+    has_media = (
+        getattr(embed, "image", None) is not None
+        or getattr(embed, "thumbnail", None) is not None
+        or getattr(embed, "video", None) is not None
+    )
+    if has_media:
+        # Website OG cards: title/description + thumbnail, no fields.
+        return True
+    return False
+
+
 def _format_embed_text(embed: object) -> list[str]:
-    """Flatten one Discord embed into plain lines (title / description / fields)."""
+    """Flatten one Discord embed into plain lines (title / description / fields).
+
+    Does **not** include image, thumbnail, or video URLs.
+    """
     lines: list[str] = []
     title = (getattr(embed, "title", None) or "").strip()
     if title:
@@ -363,17 +397,24 @@ def _format_embed_text(embed: object) -> list[str]:
 
 
 def _format_message_embeds(ref_msg: discord.Message) -> str:
-    """Plain-text dump of message embeds for agent inject (capped)."""
+    """Plain-text dump of useful app embeds for agent inject (capped).
+
+    Skips Discord URL/website preview cards. Never injects embed images.
+    """
     embeds = getattr(ref_msg, "embeds", None) or ()
     if not embeds:
         return ""
     chunks: list[str] = []
     total = 0
-    for i, embed in enumerate(embeds, start=1):
+    kept = 0
+    for embed in embeds:
+        if _embed_is_link_preview(embed):
+            continue
         body_lines = _format_embed_text(embed)
         if not body_lines:
             continue
-        header = f"embed[{i}]:"
+        kept += 1
+        header = f"embed[{kept}]:"
         block = "\n".join([header, *body_lines])
         if total and total + len(block) + 2 > _REF_EMBEDS_MAX:
             chunks.append("…(embeds truncated)")

@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.6] - 2026-11-24
+
+- Reply inject skips Discord URL/website preview cards (e.g. Redmine OG unfurls); never injects embed images. App embeds with fields (CMDIP) still inject.
+
 ## [0.6.5] - 2026-11-24
 
 - Reply inject includes Discord embed title/description/fields (capped) so CMDIP APP-style alerts are not empty when `content` is blank.

@@ -21,6 +21,18 @@ Not an MCP server. **Maestro skill + helper CLI** on lu-zero.
 
 **Layout choice (B):** providers and accounts are **separate files**. Secrets stay in `.env` only (env var name pointed from each account).
 
+## Ownership (hard rule — never mix)
+
+| Account | Owner | Use for | Never for |
+|---------|-------|---------|-----------|
+| `cdmon-1` (aliases: `luipy`, `1`) | **Luipy** | Luipy personal / Luipy-project DNS | AMVARA domains, AMVARA tickets, AMVARA hosts |
+| `cdmon-2` (aliases: `amvara`, `2`) | **AMVARA** | AMVARA domains / AMVARA-project DNS | Luipy personal zones |
+| `joker-1` | pending | stub | live ops |
+
+**NEVER mix.** Do not list, create, or update a Luipy zone with `--account cdmon-2` / `amvara`, and do not touch AMVARA zones with `--account cdmon-1` / `luipy`. If unsure which account owns a domain: ask Luipy, or run `zones` on the **matching** account only (not both “just in case”).
+
+Default account remains `cdmon-1` (Luipy). For AMVARA work, agents **must** pass `--account cdmon-2` or `-a amvara`.
+
 ## When to use
 
 - Luipy asks about **cdmon**, **CDMON**, **joker**, **DNS** accounts/zones/records, apex/`@`, TXT verification, or changing an A/CNAME target.
@@ -31,15 +43,15 @@ Do **not** invent endpoints. joker is a **stub** until Luipy supplies docs + cre
 
 ## Credentials (host only)
 
-| Env var | Account id | Role |
-|---------|------------|------|
-| `CDMON_API_KEY` | `cdmon-1` (default) | Existing cdmon Domains API key |
-| `CDMON_API_KEY_2` | `cdmon-2` | Second cdmon account (pending) |
-| `JOKER_API_KEY` (+ optional `JOKER_USERNAME` / `JOKER_PASSWORD`) | `joker-1` | joker.com (pending; adapter stub) |
+| Env var | Account id | Owner |
+|---------|------------|-------|
+| `CDMON_API_KEY` | `cdmon-1` (default) | Luipy |
+| `CDMON_API_KEY_2` | `cdmon-2` | AMVARA |
+| `JOKER_API_KEY` (+ optional `JOKER_USERNAME` / `JOKER_PASSWORD`) | `joker-1` | pending (stub) |
 
 Load from process env or `/root/bots/maestro/.env`. **Never** print, log, commit, or post keys to Discord.
 
-After Luipy places a new key: set the env var, set `"active": true` on that account in `accounts.json` if needed, re-run `accounts` to confirm `key_present`.
+After a new key is placed: set the env var, set `"active": true` on that account in `accounts.json` if needed, re-run `accounts` to confirm `key_present`.
 
 cdmon activation guide: https://helpdesk.cdmon.com/portal/en/kb/articles/domains-api-and-dns
 
@@ -111,7 +123,7 @@ python3 /root/bots/maestro/scripts/cdmon_dns.py add example.com \
 
 ## Safety rules
 
-1. **Pick the account first** when more than one could hold the domain (`accounts`, then `zones` per candidate). Do not fan-out across every account “just in case”.
+1. **Pick the account by owner first** (Luipy → `cdmon-1`, AMVARA → `cdmon-2`). Never fan-out across both accounts. Never mix owners.
 2. **Read before write.** Always `list` (or dry-run, which lists first) before mutating.
 3. **Dry-run by default** in agent proposals. Live create/update only on explicit operator request.
 4. **No silent first-match.** If host+type is ambiguous, show candidates and stop.

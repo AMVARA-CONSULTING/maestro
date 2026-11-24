@@ -4,24 +4,29 @@
     {
       "id": "cdmon-1",
       "provider": "cdmon",
-      "label": "cdmon account 1 (current)",
+      "owner": "luipy",
+      "label": "cdmon Luipy (account 1)",
       "env_api_key": "CDMON_API_KEY",
-      "aliases": ["cdmon", "cdmon1", "primary", "1"],
+      "aliases": ["cdmon", "cdmon1", "primary", "1", "luipy", "luipy-cdmon"],
       "active": true,
-      "notes": "Existing Maestro key. Legacy env name CDMON_API_KEY kept for compatibility."
+      "scope": "luipy_only",
+      "notes": "Luipy personal/projects ONLY. Never use for AMVARA domains or tickets. Legacy env CDMON_API_KEY."
     },
     {
       "id": "cdmon-2",
       "provider": "cdmon",
-      "label": "cdmon account 2 (pending key)",
+      "owner": "amvara",
+      "label": "cdmon AMVARA (account 2)",
       "env_api_key": "CDMON_API_KEY_2",
-      "aliases": ["cdmon2", "secondary", "2"],
-      "active": false,
-      "notes": "Placeholder. Set CDMON_API_KEY_2 in Maestro .env when Luipy supplies the key, then set active=true."
+      "aliases": ["cdmon2", "secondary", "2", "amvara", "amvara-cdmon"],
+      "active": true,
+      "scope": "amvara_only",
+      "notes": "AMVARA domains/projects ONLY. Never use for Luipy personal zones. Never mix with cdmon-1."
     },
     {
       "id": "joker-1",
       "provider": "joker",
+      "owner": "pending",
       "label": "joker.com account 1 (pending)",
       "env_api_key": "JOKER_API_KEY",
       "env_extra": {
@@ -30,6 +35,7 @@
       },
       "aliases": ["joker", "joker1"],
       "active": false,
+      "scope": "pending",
       "notes": "Placeholder. Provider stub until API contract + credentials land."
     }
   ]

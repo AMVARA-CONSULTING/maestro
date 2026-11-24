@@ -366,6 +366,8 @@ def cmd_accounts(_args: argparse.Namespace) -> int:
             {
                 "id": acc.get("id"),
                 "label": acc.get("label"),
+                "owner": acc.get("owner") or "unknown",
+                "scope": acc.get("scope") or "",
                 "provider": acc.get("provider"),
                 "provider_status": prov.get("status", "unknown"),
                 "env_api_key": acc.get("env_api_key"),
@@ -622,6 +624,18 @@ def main(argv: list[str] | None = None) -> int:
     account = resolve_account(args.account)
     provider = resolve_provider(account)
     ensure_provider_ready(account, provider)
+
+    owner = str(account.get("owner") or "unknown")
+    scope = str(account.get("scope") or "")
+    print(
+        f"# dns account={account.get('id')} owner={owner} scope={scope}",
+        file=sys.stderr,
+    )
+    if scope in {"luipy_only", "amvara_only"}:
+        print(
+            "# NEVER mix Luipy (cdmon-1) and AMVARA (cdmon-2) DNS accounts.",
+            file=sys.stderr,
+        )
 
     base_url = args.base_url or str(provider.get("base_url") or DEFAULT_BASE_URL)
     args.base_url = base_url

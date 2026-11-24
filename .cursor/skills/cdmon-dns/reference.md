@@ -7,7 +7,7 @@
 | `config/dns/providers.json` | Provider adapters (`cdmon` ready, `joker` stub) |
 | `config/dns/accounts.json` | Account ids, provider link, env var names, aliases |
 
-Secrets: `.env` only (`CDMON_API_KEY`, `CDMON_API_KEY_2`, `JOKER_*`). Never Discord.
+Secrets: `.env` only (`CDMON_API_KEY` = Luipy/`cdmon-1`, `CDMON_API_KEY_2` = AMVARA/`cdmon-2`, `JOKER_*`). Never Discord. **Never mix** Luipy and AMVARA accounts.
 
 ```bash
 python3 /root/bots/maestro/scripts/cdmon_dns.py accounts

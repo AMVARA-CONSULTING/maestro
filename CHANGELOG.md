@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.3] - 2026-11-24
+
+- DNS ownership split: `cdmon-1` = Luipy only, `cdmon-2` = AMVARA only (never mix); aliases `luipy` / `amvara`; CLI stderr owner banner; skill/context hardened.
+
 ## [0.6.2] - 2026-11-24
 
 - Multi-account DNS prep: `config/dns/providers.json` + `config/dns/accounts.json` (cdmon-1 ready, cdmon-2 + joker-1 placeholders); CLI `--account` / `accounts`; skill + catalog aliases; `.env` placeholders `CDMON_API_KEY_2` / `JOKER_*`.

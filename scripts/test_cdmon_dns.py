@@ -80,6 +80,33 @@ class AccountRegistryTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             m.ensure_provider_ready(account, provider)
 
+    def test_owner_aliases(self) -> None:
+        reg = {
+            "default_account": "cdmon-1",
+            "accounts": [
+                {
+                    "id": "cdmon-1",
+                    "provider": "cdmon",
+                    "owner": "luipy",
+                    "scope": "luipy_only",
+                    "env_api_key": "CDMON_API_KEY",
+                    "aliases": ["luipy", "1"],
+                    "active": True,
+                },
+                {
+                    "id": "cdmon-2",
+                    "provider": "cdmon",
+                    "owner": "amvara",
+                    "scope": "amvara_only",
+                    "env_api_key": "CDMON_API_KEY_2",
+                    "aliases": ["amvara", "2"],
+                    "active": True,
+                },
+            ],
+        }
+        self.assertEqual(m.resolve_account("luipy", registry=reg)["owner"], "luipy")
+        self.assertEqual(m.resolve_account("amvara", registry=reg)["owner"], "amvara")
+
 
 class DryRunTests(unittest.TestCase):
     def test_update_dry_run_ambiguous(self) -> None:

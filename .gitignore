@@ -29,3 +29,7 @@ prompts/ca-lu-zero.md
 
 # Restart hint (host-only)
 data/restart-pending
+data/secrets/
+
+# Bastion PoC host secrets / runtime lock
+data/bastion/

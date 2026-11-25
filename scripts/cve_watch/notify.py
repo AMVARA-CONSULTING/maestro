@@ -119,38 +119,53 @@ def post_cve_notice(
 
     url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
     body = json.dumps({"content": message[:1900]}).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        method="POST",
-        headers={
-            "Authorization": f"Bot {token}",
-            "Content-Type": "application/json",
-            "User-Agent": "MaestroCveWatchPhaseA (lu-zero)",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")[:300]
-        return NotifyResult(
-            ok=False,
-            skipped=False,
-            dry_run=False,
-            reason=f"Discord HTTP {e.code}: {detail}",
-            message=message,
-            channel_id=channel_id,
-        )
-    except OSError as e:
-        return NotifyResult(
-            ok=False,
-            skipped=False,
-            dry_run=False,
-            reason=f"Discord transport error: {e}",
-            message=message,
-            channel_id=channel_id,
-        )
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Content-Type": "application/json",
+        "User-Agent": "MaestroCveWatchPhaseA (lu-zero)",
+    }
+
+    import time
+
+    raw = ""
+    for attempt in range(3):
+        req = urllib.request.Request(url, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+            break
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")[:300]
+            if e.code == 429 and attempt + 1 < 3:
+                wait = 1.0
+                try:
+                    wait = float(json.loads(detail).get("retry_after") or 1.0)
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    ra = e.headers.get("Retry-After") if e.headers else None
+                    if ra:
+                        try:
+                            wait = float(ra)
+                        except ValueError:
+                            pass
+                time.sleep(min(10.0, max(0.4, wait + 0.05)))
+                continue
+            return NotifyResult(
+                ok=False,
+                skipped=False,
+                dry_run=False,
+                reason=f"Discord HTTP {e.code}: {detail}",
+                message=message,
+                channel_id=channel_id,
+            )
+        except OSError as e:
+            return NotifyResult(
+                ok=False,
+                skipped=False,
+                dry_run=False,
+                reason=f"Discord transport error: {e}",
+                message=message,
+                channel_id=channel_id,
+            )
 
     data = json.loads(raw) if raw else {}
     return NotifyResult(

@@ -50,6 +50,28 @@ SQLite default: `data/cve_watch/cve_watch.sqlite3` (gitignored).
 - No CVSS / severity / product filter (Phase B later).
 - Do not enable a production Maestro schedule until you accept the PoC.
 
+## systemd timer (lu-zero)
+
+Units in repo: `systemd/maestro-cve-watch.service` + `.timer` (every **10 minutes**).
+
+```bash
+# install / enable
+cp /root/bots/maestro/systemd/maestro-cve-watch.service /etc/systemd/system/
+cp /root/bots/maestro/systemd/maestro-cve-watch.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now maestro-cve-watch.timer
+systemctl status maestro-cve-watch.timer
+
+# stop (easy off)
+systemctl stop maestro-cve-watch.timer
+systemctl disable maestro-cve-watch.timer
+
+# logs
+tail -n 50 /root/bots/maestro/data/cve_watch/cve_watch.log
+```
+
+Does **not** use Maestro `/schedule`. Does **not** require `maestro.service` to be running.
+
 ## Known limits
 
 - Bootstrap caps CVE JSON downloads (see run notes) for first-run practicality.

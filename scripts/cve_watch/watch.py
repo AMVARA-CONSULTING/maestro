@@ -137,6 +137,9 @@ def process_delta_items(
         result = post_cve_notice(
             record.cve_id, repo_root=repo_root, dry_run=dry_run
         )
+        if not dry_run:
+            # gentle spacing so Discord burst rate limits are less likely
+            time.sleep(0.6)
         if dry_run:
             stats.would_notify.append(record.cve_id)
             # dry-run does not mark sent

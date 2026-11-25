@@ -282,46 +282,82 @@ def run_once(
 
         if delta is None:
             stats.notes.append("delta: HTTP 304 not modified")
-            return stats
+        else:
+            items = parse_delta_items(delta)
+            stats.notes.append(
+                f"delta fetchTime={delta.get('fetchTime')} "
+                f"changes={delta.get('numberOfChanges')} items={len(items)}"
+            )
 
-        items = parse_delta_items(delta)
-        stats.notes.append(
-            f"delta fetchTime={delta.get('fetchTime')} "
-            f"changes={delta.get('numberOfChanges')} items={len(items)}"
-        )
+            # Persist checkpoint only after successful processing of listed items
+            process_delta_items(
+                store,
+                items,
+                t0=t0,
+                dry_run=dry_run,
+                repo_root=_repo_root(),
+                stats=stats,
+                send_notifications=True,
+            )
 
-        # Persist checkpoint only after successful processing of listed items
-        process_delta_items(
+            if not stats.errors or stats.fetched_records == len(items):
+                store.set_source_state(
+                    f"{SOURCE}:latest",
+                    {
+                        "fetchTime": delta.get("fetchTime"),
+                        "etag": new_etag,
+                        "numberOfChanges": delta.get("numberOfChanges"),
+                        "processed_items": len(items),
+                    },
+                )
+            else:
+                stats.notes.append(
+                    "latest checkpoint not advanced (incomplete record downloads)"
+                )
+
+        # Retry any CVE left pending (e.g. prior Discord 429), even on 304
+        flush_pending_notifications(
             store,
-            items,
-            t0=t0,
             dry_run=dry_run,
             repo_root=_repo_root(),
             stats=stats,
-            send_notifications=True,
         )
-
-        if not stats.errors or stats.fetched_records == len(items):
-            # Advance latest checkpoint when all listed records were handled
-            # (errors on individual CVE still allow progress; failed fetch listed in errors)
-            store.set_source_state(
-                f"{SOURCE}:latest",
-                {
-                    "fetchTime": delta.get("fetchTime"),
-                    "etag": new_etag,
-                    "numberOfChanges": delta.get("numberOfChanges"),
-                    "processed_items": len(items),
-                },
-            )
-            # Explicitly do NOT touch recovery checkpoint here
-        else:
-            stats.notes.append(
-                "latest checkpoint not advanced (incomplete record downloads)"
-            )
 
         counts = store.counts()
         stats.notes.append(f"db counts: {counts}")
         return stats
+
+
+def flush_pending_notifications(
+    store: Store,
+    *,
+    dry_run: bool,
+    repo_root: Path,
+    stats: RunStats,
+) -> None:
+    """Send Discord notices for CVE rows still in notify_status=pending."""
+    pending = store.list_pending()
+    if not pending:
+        return
+    stats.notes.append(f"flush pending: {len(pending)}")
+    for cve_id in pending:
+        result = post_cve_notice(cve_id, repo_root=repo_root, dry_run=dry_run)
+        if not dry_run:
+            time.sleep(0.6)
+        if dry_run:
+            stats.would_notify.append(cve_id)
+            stats.notes.append(f"dry-run would post pending: {result.message}")
+            continue
+        if result.skipped:
+            stats.errors.append(f"{cve_id}: notify skipped: {result.reason}")
+            continue
+        if result.ok:
+            store.mark_notify(cve_id, "sent", result.message_id)
+            stats.notified.append(cve_id)
+        else:
+            if "timeout" in result.reason.lower() or "transport" in result.reason.lower():
+                store.mark_notify(cve_id, "uncertain")
+            stats.errors.append(f"{cve_id}: notify failed: {result.reason}")
 
 
 def stats_to_dict(stats: RunStats) -> dict[str, Any]:

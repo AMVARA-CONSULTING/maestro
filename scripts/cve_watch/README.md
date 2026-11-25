@@ -9,9 +9,10 @@ Discord daemon yet. No GitHub Advisories in Phase A. No fleet match (Phase B).
 2. Optional silent baseline from `deltaLog.json` (≈24h before `T0`) — store only.
 3. Polls `cves/delta.json`, downloads referenced CVE JSON, keeps `PUBLISHED` records.
 4. Dedupes by CVE ID in SQLite.
-5. For eligible CVEs published **at/after T0**, prepares Discord notice:
+5. For eligible CVEs published **at/after T0**, prepares Discord notice with a
+   markdown link (short label = CVE id → cve.org), optional CNA name:
 
-   `New vulnerability detected: {cve_id}`
+   `New vulnerability detected: PostgreSQL [CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)`
 
    Destination (authorized Maestro home): guild `788074756044750891` /
    channel `1543636451890176040` (Team Maza).

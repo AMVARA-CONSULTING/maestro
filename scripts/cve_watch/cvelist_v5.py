@@ -38,6 +38,7 @@ class CveRecord:
     date_updated: str | None
     source_url: str
     payload: dict[str, Any]
+    assigner: str | None = None
 
 
 def normalize_cve_id(raw: str | None) -> str | None:
@@ -144,6 +145,7 @@ def fetch_cve_record(item: DeltaItem) -> CveRecord:
     if not cve_id:
         raise ValueError(f"invalid cveMetadata.cveId for {item.cve_id}")
     state = str(meta.get("state") or "").strip().upper() or "UNKNOWN"
+    assigner = str(meta.get("assignerShortName") or "").strip() or None
     return CveRecord(
         cve_id=cve_id,
         state=state,
@@ -151,6 +153,7 @@ def fetch_cve_record(item: DeltaItem) -> CveRecord:
         date_updated=(meta.get("dateUpdated") or item.date_updated),
         source_url=item.github_link,
         payload=payload,
+        assigner=assigner,
     )
 
 

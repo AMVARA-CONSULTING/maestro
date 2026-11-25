@@ -188,6 +188,26 @@ class Store:
             ).fetchall()
             return [str(r["cve_id"]) for r in rows]
 
+    def assigner_for(self, cve_id: str) -> str | None:
+        """Best-effort assignerShortName from a stored source payload."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM source_records WHERE cve_id = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (cve_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = json.loads(str(row["payload_json"]))
+        except (TypeError, ValueError):
+            return None
+        meta = payload.get("cveMetadata") if isinstance(payload, dict) else None
+        if not isinstance(meta, dict):
+            return None
+        name = str(meta.get("assignerShortName") or "").strip()
+        return name or None
+
     def mark_notify(
         self, cve_id: str, status: str, message_id: str | None = None
     ) -> None:

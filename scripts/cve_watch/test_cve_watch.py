@@ -35,10 +35,17 @@ class NormalizeTests(unittest.TestCase):
 
 
 class MessageTests(unittest.TestCase):
-    def test_fixed_english(self) -> None:
+    def test_fixed_english_markdown_link(self) -> None:
         self.assertEqual(
             format_message("CVE-2026-1"),
-            "New vulnerability detected: CVE-2026-1",
+            "New vulnerability detected: [CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)",
+        )
+
+    def test_assigner_prefix(self) -> None:
+        self.assertEqual(
+            format_message("CVE-2026-1", assigner="PostgreSQL"),
+            "New vulnerability detected: PostgreSQL "
+            "[CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)",
         )
 
 

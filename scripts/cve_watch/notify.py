@@ -13,7 +13,7 @@ from pathlib import Path
 DEFAULT_GUILD_ID = 788074756044750891
 DEFAULT_CHANNEL_ID = 1543636451890176040
 
-MESSAGE_TEMPLATE = "New vulnerability detected: {cve_id}"
+CVE_ORG_URL = "https://www.cve.org/CVERecord?id={cve_id}"
 
 
 @dataclass(frozen=True)
@@ -27,8 +27,20 @@ class NotifyResult:
     channel_id: int | None = None
 
 
-def format_message(cve_id: str) -> str:
-    return MESSAGE_TEMPLATE.format(cve_id=cve_id)
+def cve_org_link(cve_id: str) -> str:
+    return CVE_ORG_URL.format(cve_id=cve_id)
+
+
+def format_message(cve_id: str, *, assigner: str | None = None) -> str:
+    """Discord markdown: visible CVE id is the clickable link (short label).
+
+    Example: ``New vulnerability detected: PostgreSQL [CVE-2026-1](https://www.cve.org/…)``
+    """
+    link = f"[{cve_id}]({cve_org_link(cve_id)})"
+    label = (assigner or "").strip()
+    if label:
+        return f"New vulnerability detected: {label} {link}"
+    return f"New vulnerability detected: {link}"
 
 
 def _load_discord_token(repo_root: Path) -> str:
@@ -81,10 +93,11 @@ def post_cve_notice(
     *,
     repo_root: Path,
     dry_run: bool = True,
+    assigner: str | None = None,
     guild_id: int = DEFAULT_GUILD_ID,
     channel_id: int = DEFAULT_CHANNEL_ID,
 ) -> NotifyResult:
-    message = format_message(cve_id)
+    message = format_message(cve_id, assigner=assigner)
     ok_auth, reason = _homes_authorize(repo_root, guild_id, channel_id)
     if not ok_auth:
         return NotifyResult(

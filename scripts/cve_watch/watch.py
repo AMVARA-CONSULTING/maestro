@@ -135,7 +135,10 @@ def process_delta_items(
             continue
 
         result = post_cve_notice(
-            record.cve_id, repo_root=repo_root, dry_run=dry_run
+            record.cve_id,
+            repo_root=repo_root,
+            dry_run=dry_run,
+            assigner=record.assigner,
         )
         if not dry_run:
             # gentle spacing so Discord burst rate limits are less likely
@@ -341,7 +344,12 @@ def flush_pending_notifications(
         return
     stats.notes.append(f"flush pending: {len(pending)}")
     for cve_id in pending:
-        result = post_cve_notice(cve_id, repo_root=repo_root, dry_run=dry_run)
+        result = post_cve_notice(
+            cve_id,
+            repo_root=repo_root,
+            dry_run=dry_run,
+            assigner=store.assigner_for(cve_id),
+        )
         if not dry_run:
             time.sleep(0.6)
         if dry_run:

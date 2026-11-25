@@ -5,10 +5,6 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
-## [0.6.9] - 2026-11-25
-
-- Bastion PoC (`maestro/bastion/`): reverse SSH bridge via `mbastion.ldeluipy.es` → `127.0.0.1:2222`; ForceCommand session readiness + fixed Discord home notice; `status` / `exec` / `pubkey` CLI; docs + skill.
-
 ## [0.6.8] - 2026-11-24
 
 - Schedules NL + agent path: `schedule_add`/`list`/`remove` in NL router; skill `schedules`; CLI `scripts/maestro_schedule.py`; `ca-lu-zero` guidance.

@@ -1,0 +1,164 @@
+"""Discord fixed notice for CVE watch (Team Maza Maestro home)."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+# Same authorized home as bastion PoC / Maestro homes[0]
+DEFAULT_GUILD_ID = 788074756044750891
+DEFAULT_CHANNEL_ID = 1543636451890176040
+
+MESSAGE_TEMPLATE = "New vulnerability detected: {cve_id}"
+
+
+@dataclass(frozen=True)
+class NotifyResult:
+    ok: bool
+    skipped: bool
+    dry_run: bool
+    reason: str
+    message: str
+    message_id: str | None = None
+    channel_id: int | None = None
+
+
+def format_message(cve_id: str) -> str:
+    return MESSAGE_TEMPLATE.format(cve_id=cve_id)
+
+
+def _load_discord_token(repo_root: Path) -> str:
+    token = (os.environ.get("DISCORD_TOKEN") or "").strip()
+    if token:
+        return token
+    env_path = repo_root / ".env"
+    if env_path.is_file():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "DISCORD_TOKEN":
+                return v.strip().strip("'").strip('"')
+    return ""
+
+
+def _homes_authorize(repo_root: Path, guild_id: int, channel_id: int) -> tuple[bool, str]:
+    """Authorize against Maestro config.json homes[] without importing maestro."""
+    cfg_path = repo_root / "config.json"
+    if not cfg_path.is_file():
+        return False, "config.json missing"
+    try:
+        raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return False, f"config.json unreadable: {e}"
+    discord = raw.get("discord") if isinstance(raw, dict) else None
+    homes = (discord or {}).get("homes") if isinstance(discord, dict) else None
+    if not isinstance(homes, list) or not homes:
+        # legacy flat ids
+        if isinstance(discord, dict):
+            g = int(discord.get("guild_id") or 0)
+            c = int(discord.get("channel_id") or 0)
+            if g == guild_id and c == channel_id:
+                return True, "ok"
+        return False, "no homes configured"
+    for home in homes:
+        if not isinstance(home, dict):
+            continue
+        if int(home.get("guild_id") or 0) == guild_id and int(
+            home.get("channel_id") or 0
+        ) == channel_id:
+            return True, "ok"
+    return False, f"guild/channel {guild_id}/{channel_id} not in homes"
+
+
+def post_cve_notice(
+    cve_id: str,
+    *,
+    repo_root: Path,
+    dry_run: bool = True,
+    guild_id: int = DEFAULT_GUILD_ID,
+    channel_id: int = DEFAULT_CHANNEL_ID,
+) -> NotifyResult:
+    message = format_message(cve_id)
+    ok_auth, reason = _homes_authorize(repo_root, guild_id, channel_id)
+    if not ok_auth:
+        return NotifyResult(
+            ok=False,
+            skipped=True,
+            dry_run=dry_run,
+            reason=reason,
+            message=message,
+            channel_id=channel_id,
+        )
+
+    if dry_run:
+        return NotifyResult(
+            ok=True,
+            skipped=False,
+            dry_run=True,
+            reason="dry-run (not sent)",
+            message=message,
+            channel_id=channel_id,
+        )
+
+    token = _load_discord_token(repo_root)
+    if not token:
+        return NotifyResult(
+            ok=False,
+            skipped=True,
+            dry_run=False,
+            reason="DISCORD_TOKEN missing",
+            message=message,
+            channel_id=channel_id,
+        )
+
+    url = f"https://discord.com/api/v10/channels/{channel_id}/messages"
+    body = json.dumps({"content": message[:1900]}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        method="POST",
+        headers={
+            "Authorization": f"Bot {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "MaestroCveWatchPhaseA (lu-zero)",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", errors="replace")[:300]
+        return NotifyResult(
+            ok=False,
+            skipped=False,
+            dry_run=False,
+            reason=f"Discord HTTP {e.code}: {detail}",
+            message=message,
+            channel_id=channel_id,
+        )
+    except OSError as e:
+        return NotifyResult(
+            ok=False,
+            skipped=False,
+            dry_run=False,
+            reason=f"Discord transport error: {e}",
+            message=message,
+            channel_id=channel_id,
+        )
+
+    data = json.loads(raw) if raw else {}
+    return NotifyResult(
+        ok=True,
+        skipped=False,
+        dry_run=False,
+        reason="posted",
+        message=message,
+        message_id=str(data.get("id") or "") or None,
+        channel_id=channel_id,
+    )

@@ -29,3 +29,6 @@ prompts/ca-lu-zero.md
 
 # Restart hint (host-only)
 data/restart-pending
+
+# CVE watch PoC (Phase A)
+data/cve_watch/

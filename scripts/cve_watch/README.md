@@ -1,0 +1,57 @@
+# CVE watch — Phase A (PoC)
+
+Standalone radar for **new** CVE List V5 publications. Not part of the Maestro
+Discord daemon yet. No GitHub Advisories in Phase A. No fleet match (Phase B).
+
+## What it does
+
+1. Sets monitoring start `T0` on first run.
+2. Optional silent baseline from `deltaLog.json` (≈24h before `T0`) — store only.
+3. Polls `cves/delta.json`, downloads referenced CVE JSON, keeps `PUBLISHED` records.
+4. Dedupes by CVE ID in SQLite.
+5. For eligible CVEs published **at/after T0**, prepares Discord notice:
+
+   `New vulnerability detected: {cve_id}`
+
+   Destination (authorized Maestro home): guild `788074756044750891` /
+   channel `1543636451890176040` (Team Maza).
+
+## Commands
+
+```bash
+cd /root/bots/maestro
+
+# unit tests (no network Discord posts)
+python3 scripts/cve_watch/test_cve_watch.py
+
+# one-shot dry-run (default): fetch + store + print would-notify
+cd /root/bots/maestro/scripts
+python3 -m cve_watch --once --dry-run
+
+# live Discord post (operator only)
+python3 -m cve_watch --once --live
+
+# continuous poll every 120s (still dry-run unless --live)
+python3 -m cve_watch --loop --dry-run --poll-seconds 120
+```
+
+SQLite default: `data/cve_watch/cve_watch.sqlite3` (gitignored).
+
+## Dry-run
+
+- Does **not** call Discord.
+- Does **not** mark notifications as `sent` (stays `pending` so you can inspect).
+- Prints JSON stats including `would_notify`.
+
+## Policy notes
+
+- “New” = admitted by this watcher after `T0`, not first disclosure on the internet.
+- `REJECTED` / non-`PUBLISHED` → stored or suppressed; no new alert.
+- No CVSS / severity / product filter (Phase B later).
+- Do not enable a production Maestro schedule until you accept the PoC.
+
+## Known limits
+
+- Bootstrap caps CVE JSON downloads (see run notes) for first-run practicality.
+- `deltaLog` coverage is ~30 days; if it does not reach `T0-24h`, a gap note is printed.
+- Exactly-once Discord delivery is best-effort; DB dedupe still holds.

@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 from cvelist_v5 import (  # noqa: E402
     CveRecord,
     DeltaItem,
+    extract_cvss,
     normalize_cve_id,
     parse_delta_items,
     parse_iso,
@@ -38,14 +39,21 @@ class MessageTests(unittest.TestCase):
     def test_fixed_english_markdown_link(self) -> None:
         self.assertEqual(
             format_message("CVE-2026-1"),
-            "New vulnerability detected: [CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)",
+            "New vulnerability detected: "
+            "[CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)",
         )
 
-    def test_assigner_prefix(self) -> None:
+    def test_assigner_and_cvss(self) -> None:
         self.assertEqual(
-            format_message("CVE-2026-1", assigner="PostgreSQL"),
+            format_message(
+                "CVE-2026-1",
+                assigner="PostgreSQL",
+                cvss_score="5.9",
+                cvss_severity="MEDIUM",
+            ),
             "New vulnerability detected: PostgreSQL "
-            "[CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)",
+            "[CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1) "
+            "· CVSS 5.9 MEDIUM",
         )
 
 
@@ -139,6 +147,33 @@ class ProcessDryRunTests(unittest.TestCase):
             )
         self.assertIn("CVE-2026-42424", stats.would_notify)
         self.assertEqual(store.list_pending(), ["CVE-2026-42424"])
+
+
+class CvssExtractTests(unittest.TestCase):
+    def test_cvss31(self) -> None:
+        score, sev = extract_cvss(
+            {
+                "containers": {
+                    "cna": {
+                        "metrics": [
+                            {
+                                "cvssV3_1": {
+                                    "baseScore": 5.9,
+                                    "baseSeverity": "MEDIUM",
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        )
+        self.assertEqual(score, "5.9")
+        self.assertEqual(sev, "MEDIUM")
+
+    def test_missing(self) -> None:
+        score, sev = extract_cvss({"containers": {"cna": {}}})
+        self.assertIsNone(score)
+        self.assertIsNone(sev)
 
 
 class ParseDeltaTests(unittest.TestCase):

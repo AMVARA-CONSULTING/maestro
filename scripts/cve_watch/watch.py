@@ -10,6 +10,7 @@ from typing import Any
 from cvelist_v5 import (
     SOURCE,
     DeltaItem,
+    extract_cvss,
     fetch_cve_record,
     fetch_delta,
     fetch_delta_log,
@@ -139,6 +140,8 @@ def process_delta_items(
             repo_root=repo_root,
             dry_run=dry_run,
             assigner=record.assigner,
+            cvss_score=record.cvss_score,
+            cvss_severity=record.cvss_severity,
         )
         if not dry_run:
             # gentle spacing so Discord burst rate limits are less likely
@@ -344,11 +347,15 @@ def flush_pending_notifications(
         return
     stats.notes.append(f"flush pending: {len(pending)}")
     for cve_id in pending:
+        payload = store.payload_for(cve_id) or {}
+        score, sev = extract_cvss(payload)
         result = post_cve_notice(
             cve_id,
             repo_root=repo_root,
             dry_run=dry_run,
             assigner=store.assigner_for(cve_id),
+            cvss_score=score,
+            cvss_severity=sev,
         )
         if not dry_run:
             time.sleep(0.6)

@@ -39,6 +39,42 @@ class CveRecord:
     source_url: str
     payload: dict[str, Any]
     assigner: str | None = None
+    cvss_score: str | None = None
+    cvss_severity: str | None = None
+
+
+def extract_cvss(payload: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Return (baseScore text, baseSeverity) from CNA/ADP metrics if present."""
+    containers = payload.get("containers")
+    if not isinstance(containers, dict):
+        return None, None
+    metric_blocks: list[Any] = []
+    cna = containers.get("cna")
+    if isinstance(cna, dict):
+        metric_blocks.extend(cna.get("metrics") or [])
+    for adp in containers.get("adp") or []:
+        if isinstance(adp, dict):
+            metric_blocks.extend(adp.get("metrics") or [])
+
+    # Prefer newer CVSS objects when several exist.
+    preferred_keys = ("cvssV4_0", "cvssV3_1", "cvssV3_0", "cvssV2_0")
+    for key in preferred_keys:
+        for block in metric_blocks:
+            if not isinstance(block, dict):
+                continue
+            obj = block.get(key)
+            if not isinstance(obj, dict):
+                continue
+            score = obj.get("baseScore")
+            if score is None:
+                continue
+            try:
+                score_txt = f"{float(score):g}"
+            except (TypeError, ValueError):
+                score_txt = str(score).strip()
+            sev = str(obj.get("baseSeverity") or "").strip().upper() or None
+            return score_txt or None, sev
+    return None, None
 
 
 def normalize_cve_id(raw: str | None) -> str | None:
@@ -146,6 +182,7 @@ def fetch_cve_record(item: DeltaItem) -> CveRecord:
         raise ValueError(f"invalid cveMetadata.cveId for {item.cve_id}")
     state = str(meta.get("state") or "").strip().upper() or "UNKNOWN"
     assigner = str(meta.get("assignerShortName") or "").strip() or None
+    cvss_score, cvss_severity = extract_cvss(payload)
     return CveRecord(
         cve_id=cve_id,
         state=state,
@@ -154,6 +191,8 @@ def fetch_cve_record(item: DeltaItem) -> CveRecord:
         source_url=item.github_link,
         payload=payload,
         assigner=assigner,
+        cvss_score=cvss_score,
+        cvss_severity=cvss_severity,
     )
 
 

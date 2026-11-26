@@ -188,8 +188,7 @@ class Store:
             ).fetchall()
             return [str(r["cve_id"]) for r in rows]
 
-    def assigner_for(self, cve_id: str) -> str | None:
-        """Best-effort assignerShortName from a stored source payload."""
+    def payload_for(self, cve_id: str) -> dict[str, Any] | None:
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT payload_json FROM source_records WHERE cve_id = ? "
@@ -202,7 +201,14 @@ class Store:
             payload = json.loads(str(row["payload_json"]))
         except (TypeError, ValueError):
             return None
-        meta = payload.get("cveMetadata") if isinstance(payload, dict) else None
+        return payload if isinstance(payload, dict) else None
+
+    def assigner_for(self, cve_id: str) -> str | None:
+        """Best-effort assignerShortName from a stored source payload."""
+        payload = self.payload_for(cve_id)
+        if not payload:
+            return None
+        meta = payload.get("cveMetadata")
         if not isinstance(meta, dict):
             return None
         name = str(meta.get("assignerShortName") or "").strip()

@@ -12,7 +12,9 @@ Discord daemon yet. No GitHub Advisories in Phase A. No fleet match (Phase B).
 5. For eligible CVEs published **at/after T0**, prepares Discord notice with a
    markdown link (short label = CVE id → cve.org), optional CNA name:
 
-   `New vulnerability detected: PostgreSQL [CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1)`
+   `New vulnerability detected: PostgreSQL [CVE-2026-1](https://www.cve.org/CVERecord?id=CVE-2026-1) · CVSS 5.9 MEDIUM`
+
+   CVSS comes from the CNA/ADP metrics in the CVE JSON when present (else omitted).
 
    Destination (authorized Maestro home): guild `788074756044750891` /
    channel `1543636451890176040` (Team Maza).

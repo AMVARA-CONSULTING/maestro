@@ -31,16 +31,32 @@ def cve_org_link(cve_id: str) -> str:
     return CVE_ORG_URL.format(cve_id=cve_id)
 
 
-def format_message(cve_id: str, *, assigner: str | None = None) -> str:
-    """Discord markdown: visible CVE id is the clickable link (short label).
+def format_message(
+    cve_id: str,
+    *,
+    assigner: str | None = None,
+    cvss_score: str | None = None,
+    cvss_severity: str | None = None,
+) -> str:
+    """Discord markdown: CVE id is the clickable link; optional CNA + CVSS.
 
-    Example: ``New vulnerability detected: PostgreSQL [CVE-2026-1](https://www.cve.org/…)``
+    Example:
+    ``New vulnerability detected: PostgreSQL [CVE-2026-1](https://www.cve.org/…) · CVSS 5.9 MEDIUM``
     """
     link = f"[{cve_id}]({cve_org_link(cve_id)})"
+    parts = ["New vulnerability detected:"]
     label = (assigner or "").strip()
     if label:
-        return f"New vulnerability detected: {label} {link}"
-    return f"New vulnerability detected: {link}"
+        parts.append(label)
+    parts.append(link)
+    score = (cvss_score or "").strip()
+    sev = (cvss_severity or "").strip().upper()
+    if score:
+        cvss_bit = f"CVSS {score}"
+        if sev:
+            cvss_bit = f"{cvss_bit} {sev}"
+        parts.append(f"· {cvss_bit}")
+    return " ".join(parts)
 
 
 def _load_discord_token(repo_root: Path) -> str:
@@ -94,10 +110,17 @@ def post_cve_notice(
     repo_root: Path,
     dry_run: bool = True,
     assigner: str | None = None,
+    cvss_score: str | None = None,
+    cvss_severity: str | None = None,
     guild_id: int = DEFAULT_GUILD_ID,
     channel_id: int = DEFAULT_CHANNEL_ID,
 ) -> NotifyResult:
-    message = format_message(cve_id, assigner=assigner)
+    message = format_message(
+        cve_id,
+        assigner=assigner,
+        cvss_score=cvss_score,
+        cvss_severity=cvss_severity,
+    )
     ok_auth, reason = _homes_authorize(repo_root, guild_id, channel_id)
     if not ok_auth:
         return NotifyResult(

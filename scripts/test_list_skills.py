@@ -32,6 +32,7 @@ def main() -> int:
         "google-play",
         "google-search-console",
         "google-calendar",
+        "google-analytics",
     ):
         assert need in ids, need
 
@@ -54,6 +55,7 @@ def main() -> int:
     assert "`google-play`" in ops
     assert "`google-search-console`" in ops
     assert "`google-calendar`" in ops
+    assert "`google-analytics`" in ops
     assert "`brag`" not in ops
 
     assert normalize_skills_group("tools") == "tools"

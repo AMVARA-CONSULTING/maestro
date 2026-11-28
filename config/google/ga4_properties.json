@@ -1,0 +1,18 @@
+{
+  "properties": [
+    {
+      "property": "",
+      "display_name": "Serralleria Solidària – Web",
+      "measurement_id": "G-TS9QP8HY4H",
+      "aliases": [
+        "serralleria",
+        "serralleriasolidaria",
+        "serra",
+        "serra-prod",
+        "Serralleria Solidària – Web",
+        "Serralleria Solidaria - Web"
+      ],
+      "notes": "Fill property with Admin URL id properties/NNNN when known. Measurement ID from serra-prod docs."
+    }
+  ]
+}

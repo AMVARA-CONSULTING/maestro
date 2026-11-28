@@ -125,6 +125,40 @@ def main() -> int:
         assert rec2.id
         assert rec2.when.get("dow") == "thu"
 
+        rec3 = create_schedule(
+            store,
+            name="other-guild",
+            how="in d:3",
+            action_kind="discord_post",
+            text="This is a test from three days ago.",
+            guild_id=687616904088911936,
+            created_by=1,
+            min_interval_seconds=60,
+            allowed_guild_ids=frozenset({788074756044750891, 687616904088911936}),
+        )
+        assert rec3.action.get("guild_id") == 687616904088911936
+        try:
+            create_schedule(
+                store,
+                name="bad-guild",
+                how="in d:1",
+                action_kind="discord_post",
+                text="nope",
+                guild_id=1,
+                created_by=1,
+                allowed_guild_ids=frozenset({788074756044750891}),
+            )
+            raise AssertionError("should reject unknown guild")
+        except ValueError:
+            pass
+
+        # CLI-style second store: disk write must be visible after load().
+        store_b = ScheduleStore(root / "registry.json")
+        assert store_b.get(rec3.id) is not None
+        store._items = {}
+        store.load()
+        assert store.get(rec3.id) is not None
+
     inv = parse_router_json_text(
         '{"kind":"invoke","command":"schedule_add","args":'
         '{"name":"x","how":"every h:1","action":"discord_post","text":"hi"}}'

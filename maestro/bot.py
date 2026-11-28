@@ -919,6 +919,8 @@ class MaestroBot(discord.Client):
     async def _run_due_schedules(self, *, trigger: str = "tick") -> int:
         """Fire due schedules serially. Returns fired count."""
         async with self._schedule_lock:
+            # CLI / other processes write registry.json; reload so ticks see them.
+            self.schedules.load()
             due = self.schedules.due()
             fired = 0
             for rec in due:
@@ -1017,7 +1019,10 @@ class MaestroBot(discord.Client):
                 text = sanitize_for_discord(
                     str(action.get("text") or ""), rewrite_tables=True
                 )
-                await self._schedule_notify_home(text or f"(empty schedule `{rec.id}`)")
+                await self._schedule_notify_home(
+                    text or f"(empty schedule `{rec.id}`)",
+                    guild_id=self._schedule_action_guild_id(action),
+                )
             elif kind == "redmine_note":
                 await self._schedule_redmine_note(rec)
             elif kind == "script":
@@ -1065,7 +1070,8 @@ class MaestroBot(discord.Client):
             await self._schedule_notify_home(
                 f"**Schedule {'completed' if signal == 'done' else 'stopped'}** · "
                 f"`{rec.id}` · {rec.name}"
-                + (f" · {reason}" if reason else "")
+                + (f" · {reason}" if reason else ""),
+                guild_id=self._schedule_action_guild_id(rec.action),
             )
             return
 
@@ -1121,13 +1127,39 @@ class MaestroBot(discord.Client):
             detail=f"next={rec.next_run_at}",
         )
 
-    async def _schedule_notify_home(self, text: str) -> None:
+    def _schedule_action_guild_id(self, action: dict | None) -> int | None:
+        """Optional discord_post guild_id; must be a configured home."""
+        if not action:
+            return None
+        raw = action.get("guild_id")
+        if raw is None or raw == "":
+            return None
+        try:
+            gid = int(raw)
+        except (TypeError, ValueError):
+            return None
+        if gid <= 0:
+            return None
+        if self.settings.home_for_guild(gid) is None:
+            logger.warning("schedule guild_id %s not in homes; using primary", gid)
+            return None
+        return gid
+
+    async def _schedule_notify_home(
+        self, text: str, *, guild_id: int | None = None
+    ) -> None:
         body = sanitize_for_discord((text or "").strip(), rewrite_tables=True)
         if not body:
             return
         dest = None
         homes = self.settings.homes
-        if homes:
+        target_gid = int(guild_id) if guild_id else 0
+        if target_gid > 0:
+            try:
+                dest = await self._get_thread_home_channel(target_gid)
+            except RuntimeError:
+                dest = None
+        if dest is None and homes:
             try:
                 dest = await self._get_thread_home_channel(homes[0].guild_id)
             except RuntimeError:
@@ -1364,6 +1396,7 @@ class MaestroBot(discord.Client):
         script: str,
         max_runs: int | None,
         after: str,
+        guild_id: int | None = None,
     ) -> None:
         if not self._is_allowed(interaction.user.id):
             await interaction.response.send_message(_DENY, ephemeral=True)
@@ -1383,20 +1416,26 @@ class MaestroBot(discord.Client):
                 thread_id=tid,
                 issue_id=issue_id,
                 script=script,
+                guild_id=guild_id,
                 max_runs=max_runs,
                 after=after,
                 created_by=int(interaction.user.id),
                 repo_root=self.settings.repo_root,
                 min_interval_seconds=self.settings.schedules_min_interval_seconds,
+                allowed_guild_ids=frozenset(self.settings.guild_ids),
             )
         except Exception as e:
             await interaction.response.send_message(
                 f"**Add failed** · `{type(e).__name__}: {e}`", ephemeral=True
             )
             return
+        guild_note = ""
+        gid = rec.action.get("guild_id")
+        if gid:
+            guild_note = f" · guild `{gid}`"
         await interaction.response.send_message(
             f"**Added** `{rec.id}` · `{rec.how}` · "
-            f"`{rec.action.get('kind')}` · next `{rec.next_run_at}`",
+            f"`{rec.action.get('kind')}` · next `{rec.next_run_at}`{guild_note}",
             ephemeral=True,
         )
 
@@ -2007,6 +2046,7 @@ class MaestroBot(discord.Client):
             script="Script under scripts/schedules/ (script action)",
             max_runs="Optional until.max_runs ceiling",
             after="Optional until.after ISO UTC",
+            guild_id="Home guild for discord_post (default: primary home)",
         )
         @app_commands.choices(
             action=[
@@ -2027,7 +2067,18 @@ class MaestroBot(discord.Client):
             script: str | None = None,
             max_runs: int | None = None,
             after: str | None = None,
+            guild_id: str | None = None,
         ) -> None:
+            gid: int | None = None
+            if guild_id and str(guild_id).strip():
+                try:
+                    gid = int(str(guild_id).strip())
+                except ValueError:
+                    await interaction.response.send_message(
+                        f"**Add failed** · bad guild_id `{guild_id}`",
+                        ephemeral=True,
+                    )
+                    return
             await bot._schedule_cmd_add(
                 interaction,
                 name=name,
@@ -2039,6 +2090,7 @@ class MaestroBot(discord.Client):
                 script=script or "",
                 max_runs=max_runs,
                 after=after or "",
+                guild_id=gid,
             )
 
         @schedule.command(name="pause", description="Pause a schedule")
@@ -4765,6 +4817,18 @@ class MaestroBot(discord.Client):
             )
             return
         if cmd == "schedule_add":
+            guild_raw = args.get("guild_id")
+            guild_id: int | None = None
+            if guild_raw is not None and str(guild_raw).strip():
+                try:
+                    guild_id = int(guild_raw)
+                except (TypeError, ValueError):
+                    await _nl_edit_or_reply(
+                        message,
+                        status_message,
+                        f"**schedule_add failed** · bad guild_id `{guild_raw}`",
+                    )
+                    return
             try:
                 rec = create_schedule(
                     self.schedules,
@@ -4779,6 +4843,7 @@ class MaestroBot(discord.Client):
                         else None
                     ),
                     script=str(args.get("script") or ""),
+                    guild_id=guild_id,
                     max_runs=(
                         int(args["max_runs"])
                         if args.get("max_runs") is not None
@@ -4788,6 +4853,7 @@ class MaestroBot(discord.Client):
                     created_by=int(message.author.id),
                     repo_root=self.settings.repo_root,
                     min_interval_seconds=self.settings.schedules_min_interval_seconds,
+                    allowed_guild_ids=frozenset(self.settings.guild_ids),
                 )
             except Exception as e:
                 await _nl_edit_or_reply(
@@ -4796,11 +4862,14 @@ class MaestroBot(discord.Client):
                     f"**schedule_add failed** · `{type(e).__name__}: {e}`",
                 )
                 return
+            guild_note = ""
+            if rec.action.get("guild_id"):
+                guild_note = f" · guild `{rec.action.get('guild_id')}`"
             await _nl_edit_or_reply(
                 message,
                 status_message,
                 f"**Scheduled** `{rec.id}` · `{rec.how}` · "
-                f"`{rec.action.get('kind')}` · next `{rec.next_run_at}`",
+                f"`{rec.action.get('kind')}` · next `{rec.next_run_at}`{guild_note}",
             )
             return
         if cmd == "ca_persist":

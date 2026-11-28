@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.16] - 2026-11-28
+
+- Schedules: reload registry each tick (CLI adds visible without restart); `discord_post` optional `guild_id` / `--guild-id` for non-primary home.
+
 ## [0.6.8] - 2026-11-24
 
 - Schedules NL + agent path: `schedule_add`/`list`/`remove` in NL router; skill `schedules`; CLI `scripts/maestro_schedule.py`; `ca-lu-zero` guidance.

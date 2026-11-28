@@ -624,7 +624,9 @@ def build_action(
     thread_id: str = "",
     issue_id: int | None = None,
     script: str = "",
+    guild_id: int | None = None,
     repo_root: Path | None = None,
+    allowed_guild_ids: frozenset[int] | set[int] | tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
     """Build a validated action dict or raise ValueError."""
     kind = (action_kind or "").strip().casefold()
@@ -644,7 +646,26 @@ def build_action(
     if kind == "discord_post":
         if not (text or "").strip():
             raise ValueError("discord_post needs text")
-        return {"kind": "discord_post", "channel": "home", "text": text.strip()}
+        out: dict[str, Any] = {
+            "kind": "discord_post",
+            "channel": "home",
+            "text": text.strip(),
+        }
+        if guild_id is not None:
+            try:
+                gid = int(guild_id)
+            except (TypeError, ValueError) as e:
+                raise ValueError(f"bad guild_id: {guild_id!r}") from e
+            if gid <= 0:
+                raise ValueError(f"bad guild_id: {guild_id!r}")
+            if allowed_guild_ids is not None and gid not in {
+                int(x) for x in allowed_guild_ids
+            }:
+                raise ValueError(
+                    f"guild_id {gid} is not a configured Maestro home"
+                )
+            out["guild_id"] = gid
+        return out
     if kind == "redmine_note":
         if not (text or "").strip():
             raise ValueError("redmine_note needs text")
@@ -672,11 +693,13 @@ def create_schedule(
     thread_id: str = "",
     issue_id: int | None = None,
     script: str = "",
+    guild_id: int | None = None,
     max_runs: int | None = None,
     after: str = "",
     created_by: int = 0,
     repo_root: Path | None = None,
     min_interval_seconds: int = 60,
+    allowed_guild_ids: frozenset[int] | set[int] | tuple[int, ...] | None = None,
 ) -> ScheduleRecord:
     """Parse how + action, persist, append run log. Raises ValueError."""
     when = parse_how(how)
@@ -692,7 +715,9 @@ def create_schedule(
         thread_id=thread_id,
         issue_id=issue_id,
         script=script,
+        guild_id=guild_id,
         repo_root=repo_root,
+        allowed_guild_ids=allowed_guild_ids,
     )
     until: dict[str, Any] | None = None
     if max_runs is not None or (after or "").strip():

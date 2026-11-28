@@ -59,27 +59,27 @@ def cmd_add(args: argparse.Namespace) -> int:
             thread_id=args.thread_id or "",
             issue_id=args.issue_id,
             script=args.script or "",
+            guild_id=args.guild_id,
             max_runs=args.max_runs,
             after=args.after or "",
             created_by=int(args.created_by or 0),
             repo_root=settings.repo_root,
             min_interval_seconds=settings.schedules_min_interval_seconds,
+            allowed_guild_ids=frozenset(settings.guild_ids),
         )
     except Exception as e:
         print(f"error: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
-    print(
-        json.dumps(
-            {
-                "id": rec.id,
-                "how": rec.how,
-                "action": rec.action.get("kind"),
-                "next_run_at": rec.next_run_at,
-                "name": rec.name,
-            },
-            ensure_ascii=False,
-        )
-    )
+    payload = {
+        "id": rec.id,
+        "how": rec.how,
+        "action": rec.action.get("kind"),
+        "next_run_at": rec.next_run_at,
+        "name": rec.name,
+    }
+    if rec.action.get("guild_id"):
+        payload["guild_id"] = rec.action.get("guild_id")
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 
@@ -115,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
     p_add.add_argument("--thread-id", default="")
     p_add.add_argument("--issue-id", type=int, default=None)
     p_add.add_argument("--script", default="")
+    p_add.add_argument(
+        "--guild-id",
+        type=int,
+        default=None,
+        help="Home guild for discord_post (default: primary home)",
+    )
     p_add.add_argument("--max-runs", type=int, default=None)
     p_add.add_argument("--after", default="")
     p_add.add_argument("--created-by", type=int, default=0)

@@ -25,7 +25,7 @@ Schema:
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)
 - `schedule_list` — args `{}` — list durable Maestro schedules
 - `schedule_remove` — args `{"id":"<schedule-id>"}` — delete one schedule
-- `schedule_add` — args `{"name":"…","how":"…","action":"discord_post|redmine_note|script|thread_prompt","text":"…","thread_id":"…?","issue_id":8066?,"script":"…?","max_runs":48?,"after":"ISO?"}`. UTC `how` examples: `every m:30`, `every h:1`, `at dow:thu h:10 m:0`, `in d:2`, `on 2026-12-01T09:00`. Prefer `discord_post` for simple reminders; `thread_prompt` only when a persist `thread_id` is known and an agent must check something.
+- `schedule_add` — args `{"name":"…","how":"…","action":"discord_post|redmine_note|script|thread_prompt","text":"…","thread_id":"…?","issue_id":8066?,"script":"…?","guild_id":…?,"max_runs":48?,"after":"ISO?"}`. UTC `how` examples: `every m:30`, `every h:1`, `at dow:thu h:10 m:0`, `in d:2`, `on 2026-12-01T09:00`. Prefer `discord_post` for simple reminders; optional `guild_id` picks which `discord.homes[]` guild receives the post (default primary). `thread_prompt` only when a persist `thread_id` is known and an agent must check something.
 
 ## Retired commands
 

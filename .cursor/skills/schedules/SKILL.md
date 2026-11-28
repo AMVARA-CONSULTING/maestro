@@ -31,7 +31,7 @@ Do **not** use Sentinel sleep/`/loop` for Maestro-owned reminders.
 
 | Action | Use when | Cursor? |
 |--------|----------|---------|
-| `discord_post` | Reminder / ping to home | No |
+| `discord_post` | Reminder / ping to a Maestro home (default primary; optional `--guild-id`) | No |
 | `redmine_note` | Trail on a ticket (default `#8066`) | No |
 | `script` | Allowlisted script under `scripts/schedules/` | No |
 | `thread_prompt` | Needs agent judgment; bind to a **persist** `thread_id` | Yes |
@@ -61,6 +61,15 @@ python3 /root/bots/maestro/scripts/maestro_schedule.py add \
   --how 'at dow:thu h:10 m:0' \
   --action discord_post \
   --text 'Thursday reminder' \
+  --created-by 488728568457854976
+
+# discord_post to a non-primary home (must be in config discord.homes[]):
+python3 /root/bots/maestro/scripts/maestro_schedule.py add \
+  --name other-home-ping \
+  --how 'in d:3' \
+  --action discord_post \
+  --text 'Ping on the other guild home' \
+  --guild-id 687616904088911936 \
   --created-by 488728568457854976
 
 python3 /root/bots/maestro/scripts/maestro_schedule.py add \

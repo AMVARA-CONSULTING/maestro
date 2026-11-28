@@ -64,6 +64,7 @@ _GROUP_ORDER: tuple[tuple[str, str, frozenset[str]], ...] = (
                 "google-cloud",
                 "google-play",
                 "google-search-console",
+                "google-calendar",
                 "howtocmdip",
                 "km0-mail-read",
                 "opencloud-space",

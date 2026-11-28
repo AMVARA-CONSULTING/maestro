@@ -4,8 +4,8 @@ description: >-
   Maestro Google Cloud foundation: discover/enable Google APIs and inspect the
   Maestro GCP project via isolated gcloud + service account. Use when Luipy
   asks about Google Cloud, GCP, gcloud, enabling Google APIs, or the
-  maestro-agent project. Not for Play Console / Gmail / Drive / Calendar product
-  integrations yet.
+  maestro-agent project. For Play Console app reads use skill google-play. Not for
+  Gmail / Drive / Calendar / Analytics product integrations yet.
 disable-model-invocation: true
 ---
 
@@ -19,11 +19,11 @@ Not an MCP server. **Skill + helper CLI** on lu-zero. Prefer official `gcloud`; 
 
 | In scope | Out of scope |
 |----------|----------------|
-| Auth, project inspect, API list/check/enable | Google Play Console product ops |
-| List service accounts + SA IAM roles (read) | Gmail / Drive / Calendar / Analytics / Search Console |
-| Diagnose missing permissions (explain only) | Enabling billing, mutating IAM, creating keys |
+| Auth, project inspect, API list/check/enable | Gmail / Drive / Calendar / Analytics / Search Console |
+| List service accounts + SA IAM roles (read) | Enabling billing, mutating IAM, creating keys |
+| Diagnose missing permissions (explain only) | Play app reads/writes (see skill `google-play`) |
 
-Future product integrations reuse this auth + CLI foundation.
+Play Console product reads: skill **`google-play`** (reuses these credentials).
 
 ## Layout
 
@@ -93,5 +93,6 @@ python3 /root/bots/maestro/scripts/google_cloud.py roles
 
 ## Related
 
+- Play Console reads: skill `google-play` + `scripts/google_play.py`.
 - Details + examples: `reference.md` in this skill directory.
 - Redmine Maestro hub: `#8066`.

@@ -5,6 +5,11 @@
 **Luipy only** (`sc-domain:ldeluipy.es`, `sc-domain:serralleriasolidaria.cat`).
 Catalog `google-luipy`. Never Amvara / KM0 Search Console properties.
 
+## No real spend (absolute)
+
+Never enable billing or call paid Google services that incur charges. Stay on
+free GSC read paths; stop if a step might bill.
+
 ## Authentication
 
 1. Same SA as google-cloud: `data/secrets/google/maestro-agent-516111.json`.

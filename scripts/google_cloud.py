@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Maestro Google Cloud foundation CLI (project-locked).
+"""Maestro Google Cloud foundation CLI (project-locked, Luipy only).
 
 Wraps official ``gcloud`` with isolated CLOUDSDK_CONFIG, disk cache,
 pagination, and bounded exponential backoff. Never prints credentials,
 private keys, or access tokens.
 
-Secrets: /root/bots/maestro/.env + data/secrets/google/ (gitignored).
+Hard rule: never take actions that create real economic cost (no billing
+enable/link, no paid/billable provisioning). Secrets: Maestro .env +
+data/secrets/google/ (gitignored).
 """
 
 from __future__ import annotations
@@ -564,7 +566,7 @@ def cmd_doctor(_: argparse.Namespace) -> int:
     except SystemExit as exc:
         errors.append(f"roles: {exc}")
 
-    print("limits\tno_billing_enable\tno_iam_mutate\tproject_locked")
+    print("limits\tno_real_spend\tno_billing_enable\tno_iam_mutate\tproject_locked")
     if errors:
         print("doctor\tFAIL")
         for e in errors:

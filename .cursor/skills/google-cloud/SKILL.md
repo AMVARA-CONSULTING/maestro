@@ -92,9 +92,19 @@ python3 /root/bots/maestro/scripts/google_cloud.py roles
 - Prefer `--filter` for available APIs. Never dump the full catalog to Discord.
 - `enable` requires `--yes`. No loops, no polling watches.
 - CLI uses bounded retries with exponential backoff; caches under `data/secrets/google/cache/`.
-- Do **not** enable billing. Do **not** disable APIs without explicit approval.
+- **No real spend** (absolute): see Safety. Do **not** enable billing. Do **not** disable APIs without explicit approval.
 
 ## Safety
+
+### No real spend (absolute)
+
+**Never** run an action that can create **real economic cost** (enable/link
+billing, paid APIs, Cloud Run/Functions/Storage chargeable use, Maps/Places,
+paid AI, quota upgrades that unlock paid tiers, etc.). If spend risk is unclear:
+**stop** and ask Luipy. Default = refuse. Enabling APIs must not be used to
+“fix” a billing requirement.
+
+### Other
 
 - **No secrets on Discord** (tokens, SA JSON, private keys, `.env`).
 - Restrict filesystem modes: dirs `700`, credential/cache files `600`.

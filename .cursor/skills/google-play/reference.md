@@ -5,6 +5,11 @@
 **Luipy only** (Helio-3 and other Luipy-linked Play apps). Catalog `google-luipy`.
 Never Amvara Play accounts or packages.
 
+## No real spend (absolute)
+
+Never publish, buy, or enable paid Play/GCP paths that incur charges. Default
+read-only. Unclear spend risk → stop and ask Luipy.
+
 ## Authentication
 
 1. Same SA JSON as google-cloud: `data/secrets/google/maestro-agent-516111.json`.

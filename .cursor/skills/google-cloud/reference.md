@@ -5,6 +5,12 @@
 **Luipy only.** GCP project `maestro-agent-516111` and the Maestro SA are not Amvara.
 Catalog id: `google-luipy`. Never use for AMVARA / KM0 Google work.
 
+## No real spend (absolute)
+
+Never create billable resources, enable/link billing, or call paid Google
+services that incur charges. If enable/use fails for billing: stop and report.
+Never “fix” billing from Maestro.
+
 ## Authentication
 
 1. Service-account JSON lives at `data/secrets/google/maestro-agent-516111.json` (mode `600`).
@@ -59,7 +65,7 @@ Transient failures (429 / 5xx / timeout markers) → up to 4 retries with expone
 | `serviceusage.services.enable` denied | Grant `roles/serviceusage.serviceUsageAdmin` |
 | `iam.serviceAccounts.list` denied | Grant `roles/iam.serviceAccountViewer` or Admin |
 | `resourcemanager.projects.get` denied | Grant `roles/browser` or Viewer |
-| Billing errors | Link billing in Console — **never** from Maestro |
+| Billing / paid-API errors | Stop. Never enable billing or spend from Maestro. Ask Luipy. |
 
 ## PoC validation (Bootstrap)
 
@@ -84,4 +90,4 @@ Enabling `androidpublisher` does **not** grant Play Console access; that remains
 - [ ] Dirs `700`, files `600`
 - [ ] No secrets in skill docs, Discord, or Redmine notes
 - [ ] Project locked to `maestro-agent-516111`
-- [ ] No billing enable, no IAM mutate, no API disable without explicit OK
+- [ ] No real spend / no billing enable; no IAM mutate; no API disable without explicit OK

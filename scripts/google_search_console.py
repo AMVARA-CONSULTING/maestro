@@ -13,7 +13,8 @@ Safety:
   - Reads use scope webmasters.readonly.
   - Mutations (sitemap submit/delete, site add/delete) require --yes and
     the write scope; protected properties (serralleria) refuse mutations.
-  - Do not enable billing. Do not spam quotas (cache + bounded retries).
+  - Never take actions that create real economic cost (no billing / paid APIs).
+  - Do not spam quotas (cache + bounded retries).
 """
 
 from __future__ import annotations

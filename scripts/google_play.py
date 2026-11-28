@@ -11,7 +11,8 @@ GOOGLE_PLAY_DEFAULT_PACKAGE.
 Safety: default operations are read-only. Ephemeral edits are created only
 when required for tracks/listings/bundles/details, then deleted. Never commit,
 upload, publish, or mutate store content from this CLI unless a future
-explicit write command is added (none today).
+explicit write command is added (none today). Never take actions that create
+real economic cost.
 """
 
 from __future__ import annotations

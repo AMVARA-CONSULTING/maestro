@@ -69,6 +69,14 @@ python3 /root/bots/maestro/scripts/google_play.py reviews --limit 20
 
 ## Safety
 
+### No real spend (absolute)
+
+**Never** take Play/GCP actions that can create **real economic cost** (paid
+Play services, billable Google APIs, ads, billing account changes). Read-only
+inspect is the default. If spend risk is unclear: **stop** and ask Luipy.
+
+### Other
+
 - **No secrets on Discord** (tokens, SA JSON, `.env`).
 - **Read-only:** never `edits.commit`, never upload, never publish from this skill.
 - Ephemeral edits: create → GET → **DELETE** (always). Do not leave open edits.

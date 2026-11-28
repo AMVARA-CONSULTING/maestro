@@ -60,8 +60,17 @@ Sitemap **submit/delete** require `--yes` and are **blocked** for serralleria. D
 
 ## Safety
 
+### No real spend (absolute)
+
+**Never** take actions that can create **real economic cost** (paid Google
+products, billing changes, chargeable APIs). GSC reads/analytics/inspect are
+fine within free quotas; do not chase paid SEO add-ons or billable side APIs.
+Unclear spend risk → **stop** and ask Luipy.
+
+### Other
+
 - **No secrets on Discord.**
-- Prefer reads. No billing. No property add/delete from this CLI.
+- Prefer reads. No property add/delete from this CLI.
 - Serralleria: never submit/delete sitemaps (hard refuse in CLI).
 - Cache + bounded retries; avoid analytics spam (default small `--limit`, cached windows).
 - Luipy properties only — never Amvara GSC.

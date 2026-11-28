@@ -30,6 +30,7 @@ def main() -> int:
         "weekly",
         "google-cloud",
         "google-play",
+        "google-play-reporting",
         "google-search-console",
         "google-calendar",
         "google-analytics",
@@ -54,6 +55,7 @@ def main() -> int:
     assert "`weekly`" in ops
     assert "`google-cloud`" in ops
     assert "`google-play`" in ops
+    assert "`google-play-reporting`" in ops
     assert "`google-search-console`" in ops
     assert "`google-calendar`" in ops
     assert "`google-analytics`" in ops

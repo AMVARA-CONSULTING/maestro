@@ -95,5 +95,6 @@ Play / Google can **permanently ban** API access.
 
 - Catalog: `contexts/google-luipy/CONTEXT.md`
 - Foundation: skill `google-cloud`
+- Android Vitals / crash-ANR: skill `google-play-reporting`
 - Details: `reference.md`
 - Redmine hub: `#8066`

@@ -89,8 +89,8 @@ Enabling `androidpublisher` does **not** grant Play Console access; that remains
 3. Add a **new** product skill (Play / Calendar / GSC / GA4 / GTM / …) that calls
    this CLI for API readiness, then uses the product API with its own scope —
    do not fold product logic into this foundation skill.
-4. Product skills today: `google-play`, `google-search-console`, `google-calendar`,
-   `google-analytics`, `google-tag-manager` (all Luipy / `google-luipy`).
+4. Product skills today: `google-play`, `google-play-reporting`, `google-search-console`,
+   `google-calendar`, `google-analytics`, `google-tag-manager` (all Luipy / `google-luipy`).
 5. Still never post credentials to Discord.
 
 ## Security checklist

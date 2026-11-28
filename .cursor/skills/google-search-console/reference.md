@@ -1,0 +1,70 @@
+# Google Search Console — reference
+
+## Authentication
+
+1. Same SA as google-cloud: `data/secrets/google/maestro-agent-516111.json`.
+2. JWT → `https://oauth2.googleapis.com/token` with Webmasters scopes.
+3. Tokens cached under `data/secrets/google/cache/searchconsole/` (mode `600`).
+4. GCP API: `searchconsole.googleapis.com` (enable via `google_cloud.py apis enable … --yes`).
+
+## Endpoints used
+
+| Op | HTTP |
+|----|------|
+| List sites | `GET https://www.googleapis.com/webmasters/v3/sites` |
+| Get site | `GET …/sites/{siteUrl}` |
+| Analytics | `POST …/sites/{siteUrl}/searchAnalytics/query` |
+| Sitemaps list | `GET …/sites/{siteUrl}/sitemaps` |
+| Sitemap get | `GET …/sites/{siteUrl}/sitemaps/{feedpath}` |
+| Sitemap submit | `PUT …/sites/{siteUrl}/sitemaps/{feedpath}` |
+| Sitemap delete | `DELETE …/sites/{siteUrl}/sitemaps/{feedpath}` |
+| URL Inspection | `POST https://searchconsole.googleapis.com/v1/urlInspection/index:inspect` |
+
+`siteUrl` examples: `sc-domain:ldeluipy.es`, `https://www.example.com/` (URL-prefix must end with `/`).
+
+## CLI
+
+```bash
+python3 /root/bots/maestro/scripts/google_search_console.py whoami
+python3 /root/bots/maestro/scripts/google_search_console.py doctor
+python3 /root/bots/maestro/scripts/google_search_console.py sites
+python3 /root/bots/maestro/scripts/google_search_console.py site --site sc-domain:ldeluipy.es
+python3 /root/bots/maestro/scripts/google_search_console.py analytics --site sc-domain:ldeluipy.es --days 7 --dimensions query,page --limit 25
+python3 /root/bots/maestro/scripts/google_search_console.py inspect --site sc-domain:serralleriasolidaria.cat --url https://serralleriasolidaria.cat/
+python3 /root/bots/maestro/scripts/google_search_console.py sitemaps list --site sc-domain:ldeluipy.es
+python3 /root/bots/maestro/scripts/google_search_console.py sitemaps get --site sc-domain:ldeluipy.es --feed https://ldeluipy.es/sitemap.xml
+# writes (never on serralleria):
+python3 /root/bots/maestro/scripts/google_search_console.py sitemaps submit --site sc-domain:ldeluipy.es --feed https://ldeluipy.es/sitemap.xml --yes
+```
+
+Default analytics window: last 7 days ending ~3 days ago (GSC lag).
+
+## Caching / retries
+
+| Cache | TTL |
+|-------|-----|
+| Tokens | ~expires_in − 60s |
+| sites / sitemaps list | 5 minutes |
+| analytics query key | 10 minutes |
+
+Transient 429/5xx → up to 4 retries with exponential backoff.
+
+## Protected property
+
+Mutations matching `serralleriasolidaria.cat` / `serralleria` are **always refused**, even with `--yes`.
+
+## Validation snapshot (read-only)
+
+* Both domain properties visible with `siteFullUser`.
+* ldeluipy: 3 sitemaps; analytics rows present; homepage inspect PASS / indexed.
+* serralleria: 1 sitemap; analytics rows present; homepage inspect PASS / indexed.
+* No sitemap submit/delete executed during validation.
+
+## Gaps
+
+| Item | Notes |
+|------|-------|
+| Property add/delete | Not implemented |
+| Inspect quota | Daily inspect limits apply — do not loop |
+| Analytics completeness | API returns top rows, not necessarily all queries |
+| Restricted users | If permission drops below Full/Restricted needed for an op, doctor/hint explains Console fix |

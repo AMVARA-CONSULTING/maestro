@@ -63,6 +63,7 @@ _GROUP_ORDER: tuple[tuple[str, str, frozenset[str]], ...] = (
                 "cdmon-dns",
                 "google-cloud",
                 "google-play",
+                "google-search-console",
                 "howtocmdip",
                 "km0-mail-read",
                 "opencloud-space",

@@ -34,7 +34,7 @@ Property id form: `properties/123456789`.
 | `acquisition` | sessionDefaultChannelGroup, sessionSource, sessionMedium | sessions, totalUsers, engagedSessions |
 | `pages` | pagePath, pageTitle | screenPageViews, sessions, averageSessionDuration |
 | `events` | eventName | eventCount, totalUsers |
-| `ecommerce` | itemName | itemsViewed, itemsAddedToCart, itemsPurchased, purchaseRevenue |
+| `ecommerce` | itemName | itemsViewed, itemsAddedToCart, itemsPurchased, itemRevenue |
 | `realtime` | unifiedScreenName, country | activeUsers |
 
 Override with `--dimensions` / `--metrics`. `--compare` adds a previous equal-length date range.
@@ -43,7 +43,9 @@ Override with `--dimensions` / `--metrics`. `--compare` adds a previous equal-le
 
 | Field | Value |
 |-------|--------|
-| Display name | Serralleria Solidària – Web |
+| Display name | Serralleria Solidària - Web |
+| Account | `accounts/415903428` |
+| Property | `properties/563805692` |
 | Measurement ID | `G-TS9QP8HY4H` |
 | Stream (docs) | Serralleria Solidària - E-commerce |
 | Registry | `config/google/ga4_properties.json` |

@@ -58,8 +58,14 @@ PRESETS: dict[str, dict[str, list[str]]] = {
         "metrics": ["eventCount", "totalUsers"],
     },
     "ecommerce": {
+        # item-scoped metrics only (purchaseRevenue is incompatible with itemName)
         "dimensions": ["itemName"],
-        "metrics": ["itemsViewed", "itemsAddedToCart", "itemsPurchased", "purchaseRevenue"],
+        "metrics": [
+            "itemsViewed",
+            "itemsAddedToCart",
+            "itemsPurchased",
+            "itemRevenue",
+        ],
     },
     "realtime": {
         "dimensions": ["unifiedScreenName", "country"],

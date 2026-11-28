@@ -1,18 +1,22 @@
 {
   "properties": [
     {
-      "property": "",
-      "display_name": "Serralleria Solidària – Web",
+      "property": "properties/563805692",
+      "account": "accounts/415903428",
+      "display_name": "Serralleria Solidària - Web",
       "measurement_id": "G-TS9QP8HY4H",
       "aliases": [
         "serralleria",
         "serralleriasolidaria",
         "serra",
         "serra-prod",
+        "Serralleria Solidària - Web",
         "Serralleria Solidària – Web",
-        "Serralleria Solidaria - Web"
+        "Serralleria Solidaria - Web",
+        "563805692",
+        "G-TS9QP8HY4H"
       ],
-      "notes": "Fill property with Admin URL id properties/NNNN when known. Measurement ID from serra-prod docs."
+      "notes": "Luipy GA4 property; Maestro SA Viewer. Account 415903428."
     }
   ]
 }

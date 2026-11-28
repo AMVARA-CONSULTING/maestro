@@ -5,7 +5,7 @@ description: >-
   discover/enable Google APIs and inspect the Maestro SA project. Never Amvara.
   Use when Luipy asks about Google Cloud, GCP, gcloud, enabling Google APIs, or
   catalog google-luipy. Product skills: google-play, google-search-console,
-  google-calendar, google-analytics.
+  google-calendar, google-analytics, google-tag-manager.
 disable-model-invocation: true
 ---
 
@@ -33,7 +33,7 @@ Do **not** use this skill, SA, or project for AMVARA / KM0 / Satisfecho Google w
 | List service accounts + SA IAM roles (read) | Enabling billing, mutating IAM, creating keys |
 | Diagnose missing permissions (explain only) | Any Amvara GCP project |
 
-Product skills (same Luipy ownership): **`google-play`**, **`google-search-console`**, **`google-calendar`**, **`google-analytics`**.
+Product skills (same Luipy ownership): **`google-play`**, **`google-search-console`**, **`google-calendar`**, **`google-analytics`**, **`google-tag-manager`**.
 
 ## Layout
 
@@ -124,5 +124,6 @@ paid AI, quota upgrades that unlock paid tiers, etc.). If spend risk is unclear:
 - Search Console: skill `google-search-console` + `scripts/google_search_console.py`
 - Calendar: skill `google-calendar` + `scripts/google_calendar.py`
 - Analytics GA4: skill `google-analytics` + `scripts/google_analytics.py`
+- Tag Manager: skill `google-tag-manager` + `scripts/google_tag_manager.py`
 - Details: `reference.md`
 - Redmine hub: `#8066`

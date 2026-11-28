@@ -1,0 +1,21 @@
+{
+  "containers": [
+    {
+      "path": "accounts/6404266308/containers/286345910",
+      "account": "accounts/6404266308",
+      "name": "serralleriasolidaria.cat",
+      "public_id": "GTM-KGM5ZJLJ",
+      "measurement_id": "G-TS9QP8HY4H",
+      "aliases": [
+        "serralleria",
+        "serralleriasolidaria",
+        "serra",
+        "serra-gtm",
+        "GTM-KGM5ZJLJ",
+        "286345910",
+        "serralleriasolidaria.cat"
+      ],
+      "notes": "Luipy GTM web container; Maestro SA read-only. Account Serralleria Solidària."
+    }
+  ]
+}

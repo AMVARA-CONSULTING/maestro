@@ -21,7 +21,15 @@ def main() -> int:
     skills = load_skills(skills_dir)
     assert skills, "expected Maestro skills on disk"
     ids = {s.id for s in skills}
-    for need in ("archify", "brag", "humanizer", "octopus", "browser-tools", "weekly"):
+    for need in (
+        "archify",
+        "brag",
+        "humanizer",
+        "octopus",
+        "browser-tools",
+        "weekly",
+        "google-cloud",
+    ):
         assert need in ids, need
 
     all_body = format_list_skills(skills_dir, group="all")
@@ -39,6 +47,7 @@ def main() -> int:
     ops = format_list_skills(skills_dir, group="ops")
     assert "`browser-tools`" in ops
     assert "`weekly`" in ops
+    assert "`google-cloud`" in ops
     assert "`brag`" not in ops
 
     assert normalize_skills_group("tools") == "tools"

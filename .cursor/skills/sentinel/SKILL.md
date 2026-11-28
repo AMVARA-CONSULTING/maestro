@@ -47,8 +47,8 @@ Isolation is “named invoke + this flag”, not a hard runtime sandbox.
 | Project-local `.cursor/skills/sentinel/` | If present (e.g. Helio-3 The Lab), **read it too** and prefer its project locks / export defaults / templates |
 | Autoagents `001`…`040` roles | Factory roles. Sentinel is **outside** them: feeds work and audits; does not become 010 unless Luipy says implement |
 
-Never edit `/root/Repos/autoagents` (upstream template). Never confuse
-`autoagents-mcd.service` (MCD UI) with an agent loop.
+Never edit `/root/Repos/autoagents` (upstream template). A systemd unit
+whose name contains `autoagents` is not proof of an agent loop; check the project loop script / `pgrep`.
 
 ## Scope: any autoagents project
 

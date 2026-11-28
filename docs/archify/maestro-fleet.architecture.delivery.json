@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b21c30d3-9d57-498f-99e1-beed240d03f9",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+  "output": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.html",
+  "specification": {
+    "sha256": "f68ac3b6b287026437765e04af2c68352c60ab6adf048a1d7b656d73c7e860d9",
+    "bytes": 6165
+  },
+  "artifact": {
+    "sha256": "4b663259bc1a47b2a75145e5537c045e88f676c4291613bc27cb70cb214425f2",
+    "bytes": 850674
+  }
+}

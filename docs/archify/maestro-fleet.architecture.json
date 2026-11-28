@@ -3,8 +3,9 @@
   "diagram_type": "architecture",
   "meta": {
     "title": "Maestro fleet hosts",
+    "output": "docs/archify/maestro-fleet.architecture.html",
     "quality_profile": "showcase",
-    "viewBox": [1180, 660],
+    "viewBox": [1180, 720],
     "views": [
       {
         "id": "lu-mesh",
@@ -22,7 +23,13 @@
         "id": "amvara-edge",
         "label": "Amvara edge hosts",
         "focus": ["lu-zero", "amvara4", "amvara6", "amvara8", "amvara9", "amvara10"],
-        "note": "Bridge, browser lab, GPU/AI, POS, and KM0 OpenCloud — each its own catalog host."
+        "note": "Bridge, browser lab, GPU/AI+VPN, POS, and KM0 OpenCloud — each its own catalog host."
+      },
+      {
+        "id": "cmdip-path",
+        "label": "CMDIP reach",
+        "focus": ["lu-zero", "amvara8", "cmdip"],
+        "note": "Pack howtocmdip: lu-zero → amvara8 → amvfirewall → FortiGate → CMDIP. Not a catalog SSH host; audit-only by default."
       }
     ]
   },
@@ -31,9 +38,9 @@
       "id": "lu-zero",
       "type": "backend",
       "label": "lu-zero",
-      "sublabel": "Maestro home",
-      "pos": [40, 260],
-      "size": [136, 60],
+      "sublabel": "Maestro · howtocmdip",
+      "pos": [40, 300],
+      "size": [150, 60],
       "tag": "catalog hub"
     },
     {
@@ -41,23 +48,23 @@
       "type": "cloud",
       "label": "lu-one",
       "sublabel": "Withered Nexus",
-      "pos": [40, 100],
-      "size": [136, 56]
+      "pos": [40, 140],
+      "size": [150, 56]
     },
     {
       "id": "lu-oracle",
       "type": "cloud",
       "label": "lu-oracle",
       "sublabel": "Oracle VM · ops",
-      "pos": [40, 420],
-      "size": [136, 56]
+      "pos": [40, 460],
+      "size": [150, 56]
     },
     {
       "id": "amvara2",
       "type": "cloud",
       "label": "amvara2",
       "sublabel": "hub · GitLab · CDP",
-      "pos": [300, 260],
+      "pos": [300, 300],
       "size": [144, 60]
     },
     {
@@ -65,7 +72,7 @@
       "type": "database",
       "label": "amvara3",
       "sublabel": "Redmine · HAProxy",
-      "pos": [540, 260],
+      "pos": [540, 300],
       "size": [144, 60]
     },
     {
@@ -73,7 +80,7 @@
       "type": "security",
       "label": "amvara4",
       "sublabel": "SSH bridge · Ultron",
-      "pos": [780, 100],
+      "pos": [780, 140],
       "size": [144, 60]
     },
     {
@@ -81,23 +88,32 @@
       "type": "cloud",
       "label": "amvara6",
       "sublabel": "Selenium Chrome",
-      "pos": [540, 100],
+      "pos": [540, 140],
       "size": [144, 56]
     },
     {
       "id": "amvara8",
       "type": "cloud",
       "label": "amvara8",
-      "sublabel": "Ollama · GPU",
-      "pos": [300, 100],
+      "sublabel": "Ollama · VPN bridge",
+      "pos": [300, 140],
       "size": [144, 56]
+    },
+    {
+      "id": "cmdip",
+      "type": "external",
+      "label": "CMDIP",
+      "sublabel": "Cognos · audit",
+      "pos": [300, 36],
+      "size": [144, 56],
+      "tag": "via pack"
     },
     {
       "id": "amvara9",
       "type": "backend",
       "label": "amvara9",
       "sublabel": "Satisfecho POS",
-      "pos": [300, 420],
+      "pos": [300, 460],
       "size": [144, 56]
     },
     {
@@ -105,7 +121,7 @@
       "type": "cloud",
       "label": "amvara10",
       "sublabel": "KM0 · OpenCloud",
-      "pos": [540, 420],
+      "pos": [540, 460],
       "size": [144, 56]
     }
   ],
@@ -148,7 +164,7 @@
       "label": "SSH",
       "fromSide": "top",
       "toSide": "bottom",
-      "labelAt": [108, 190]
+      "labelAt": [115, 230]
     },
     {
       "id": "zero-lu-oracle",
@@ -157,7 +173,7 @@
       "label": "SSH",
       "fromSide": "bottom",
       "toSide": "top",
-      "labelAt": [108, 380]
+      "labelAt": [115, 420]
     },
     {
       "id": "zero-amvara8",
@@ -167,6 +183,15 @@
       "variant": "dashed",
       "fromSide": "top",
       "toSide": "left"
+    },
+    {
+      "id": "amvara8-cmdip",
+      "from": "amvara8",
+      "to": "cmdip",
+      "label": "VPN · FortiGate",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "bottom"
     },
     {
       "id": "zero-amvara6",
@@ -210,16 +235,17 @@
       "dot": "cyan",
       "title": "Catalog hosts",
       "items": [
-        "Ten hosts — each node is one SSH target",
+        "Ten SSH targets in catalog/hosts",
         "lu-zero runs Maestro; cursor-agent starts here"
       ]
     },
     {
       "dot": "emerald",
-      "title": "Reach",
+      "title": "CMDIP reach",
       "items": [
-        "Direct SSH from lu-zero to every peer",
-        "Redmine on amvara3 (redmine.amvara.de); amvara4 bridge hop"
+        "Pack howtocmdip on lu-zero (id howtocmdip)",
+        "Path: amvara8 → amvfirewall → FortiGate → Cognos",
+        "Audit-only by default; mutations need scoped OK"
       ]
     },
     {
@@ -227,7 +253,7 @@
       "title": "Roles",
       "items": [
         "Lu mesh: webs, bots, live Minecraft, Oracle ops",
-        "Amvara: hub, tracker, browser, GPU, POS, OpenCloud"
+        "Amvara: hub, tracker, browser, GPU/VPN, POS, OpenCloud"
       ]
     }
   ]

@@ -37,6 +37,7 @@ One **person/studio/email**. May own **many games**.
 | `type` | `desarrollador` \| `creador` \| `prensa` \| `publisher` \| `servicio` |
 | `email` | Primary email (nullable) |
 | `channels` | Other channels (`discord`, etc.) |
+| `mail_lang` | Optional outbound mail language: `en` \| `es` \| `ca` \| `ask` (agenda text stays English; ask Luipy if unsure) |
 | `origin` | How we first found them |
 | `status` | **Rollup** of game statuses (most advanced) |
 | `summary` | Short factual summary for the contact |

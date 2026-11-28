@@ -37,16 +37,32 @@ Rules:
 - Personalize only with verified facts.
 - Short subject: game + concrete reason to open.
 - Who I am, what the game is, why it may fit **them**.
-- Links: Steam, trailer, press kit, game access when authorized.
-- Authorized key → “Steam key included” in the subject when appropriate.
-- Never invent keys; never store keys in public agendas/files.
+- Links (required in every creator/press pitch unless Luipy omits one):
+  - Steam: `https://store.steampowered.com/app/5459740/Helio3_The_Lab/`
+  - Trailer: `https://youtu.be/hjqMR_gdCMQ`
+  - Press kit: `https://helio3.ldeluipy.es/presskit/`
+- Do **not** add a separate Demo store URL by default: the main Steam page
+  already exposes Demo download (Luipy 2026-11-15).
+- Keys:
+  - Never invent keys; never store key codes in agendas/files.
+  - Prefer attaching an authorized key in the **first** mail when the creator
+    asks for keys up front (e.g. CG Grows). Subject may say `Steam key included`
+    only if the key is actually attached.
+  - Soft offer (“I can send a key if you want”) is allowed, but weaker than
+    attaching: it forces an extra reply. Avoid begging for coverage.
 - No begging for coverage, reply, or positive reviews.
 - Avoid self-hype (“unforgettable experience”).
 - No mass unpersonalized blasts; no repeated chase of silence.
+- **No default ack mails.** After a creator/dev replies, update the agenda and
+  stop unless Luipy explicitly asks for a response draft. Soft “I’ll check
+  it out” / “keep us in mind for full key later” → no thank-you draft
+  (Luipy 2026-11-16).
 
 ## Tone
 
-- English for outbound mail unless Luipy asks otherwise.
+- Outbound mail language: follow contact `mail_lang` (`en` / `es` / `ca`).
+  If missing or `ask`, ask Luipy before drafting. Do not assume English.
+- Agenda / register text stays English (`summary`, status tokens, history).
 - Spanish for Discord with Luipy.
 - No emoticons.
 - **No em dash `—` (U+2014)** in outbound emails or mail drafts. Hard ban

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "edf0c426-cbd0-49f6-8346-d157d2b77425",
+  "status": "failed",
+  "command": "deliver",
+  "stage": "render",
+  "input": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+  "output": "/root/bots/maestro/docs/archify/maestro-fleet.html",
+  "artifact": {
+    "sha256": "8ac448e0940ff4266ae99a50432b2e4384577219c051105a405f4bb236107338",
+    "bytes": 716420
+  },
+  "error": "Architecture layout validation failed:\n- Boundary \"CMDIP (not catalog SSH)\" extends outside the viewBox (top by 10px) — preserve wraps membership and repair the measured canvas side."
+}

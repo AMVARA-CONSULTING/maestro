@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "command": "deliver",
+  "status": "pending",
+  "receiptId": "edf0c426-cbd0-49f6-8346-d157d2b77425",
+  "input": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+  "output": "/root/bots/maestro/docs/archify/maestro-fleet.html"
+}

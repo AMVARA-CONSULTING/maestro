@@ -3,6 +3,7 @@
   "diagram_type": "architecture",
   "meta": {
     "title": "Maestro runtime map",
+    "output": "docs/archify/maestro-runtime.architecture.html",
     "quality_profile": "showcase",
     "views": [
       {
@@ -50,7 +51,7 @@
       "sublabel": "bot · lu-zero",
       "pos": [430, 280],
       "size": [140, 64],
-      "tag": "v0.5.6"
+      "tag": "v0.5.33"
     },
     {
       "id": "catalog",
@@ -64,7 +65,7 @@
       "id": "cursor",
       "type": "backend",
       "label": "cursor-agent",
-      "sublabel": "/ca · persist",
+      "sublabel": "/ca · persist · /debate",
       "pos": [650, 280],
       "size": [150, 64]
     },
@@ -72,7 +73,7 @@
       "id": "fleet",
       "type": "cloud",
       "label": "Fleet hosts",
-      "sublabel": "SSH catalog",
+      "sublabel": "SSH · CMDIP",
       "pos": [870, 280],
       "size": [150, 64]
     },
@@ -111,11 +112,6 @@
     }
   ],
   "boundaries": [
-    {
-      "kind": "region",
-      "label": "lu-zero · Maestro home",
-      "wraps": ["maestro", "catalog", "cursor", "skills"]
-    },
     {
       "kind": "security-group",
       "label": "allowlisted operators",
@@ -204,7 +200,7 @@
       "items": [
         "Discord slash, NL, and persist threads",
         "Catalog binds host + context pack",
-        "cursor-agent always runs on lu-zero"
+        "/debate = second ephemeral cursor-agent (not ChatGPT API)"
       ]
     },
     {
@@ -212,8 +208,8 @@
       "title": "Reach",
       "items": [
         "SSH to catalog hosts for project work",
-        "chrome-mcp on amvara2 for real browser",
-        "Skills kit: archify, HyperFrames, typst, brag"
+        "CMDIP/Cognos via howtocmdip → amvara8 VPN",
+        "chrome-mcp on amvara2; skills: archify, HF, typst, brag"
       ]
     },
     {

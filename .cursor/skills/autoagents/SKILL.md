@@ -41,7 +41,7 @@ relative to the catalog `path`. `/list_projects` marks them **autoagents**. Sess
 ## Rules
 
 - Never post secrets from `autoagents.env` / `.env` to Discord.
-- Do not confuse **`autoagents-mcd.service`** on lu-zero (MCD web UI) with an agent loop.
+- A systemd unit whose name contains `autoagents` is not proof of an agent loop; check the project loop script / `pgrep`.
 - Do not treat `/data/amvara.ai/agents` as autoagents (different Python agents).
 - Remote hosts: operate via `ssh <alias>` against paths on that host.
 

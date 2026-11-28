@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "991b5d55-4b05-46aa-84e9-7de2b000bbf0",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.json",
+  "output": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.html",
+  "specification": {
+    "sha256": "3ac6f8aa14633d6758c1292c38531afbc356492ece0e8382dd55a93b1fca9429",
+    "bytes": 5232
+  },
+  "artifact": {
+    "sha256": "7833bc7b58ff44398a33a4db23527552b434aa25c6d6374ff3190060a47b592a",
+    "bytes": 848604
+  }
+}

@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+    "sha256": "f68ac3b6b287026437765e04af2c68352c60ab6adf048a1d7b656d73c7e860d9",
+    "bytes": 6165
+  },
+  "artifact": {
+    "path": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.html",
+    "sha256": "4b663259bc1a47b2a75145e5537c045e88f676c4291613bc27cb70cb214425f2",
+    "bytes": 850674
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.finalize.json",
+    "summaryReceipt": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.finalize-summary.json",
+    "browserCheckReceipt": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 4196,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 3,
+      "routesOverSuggestedBends": 5
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "zero-amvara8",
+            "from": "lu-zero",
+            "to": "amvara8",
+            "label": "SSH",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "right": {
+            "id": "zero-amvara6",
+            "from": "lu-zero",
+            "to": "amvara6",
+            "label": "SSH",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "point": [
+            115,
+            276
+          ],
+          "sharedNode": "lu-zero"
+        },
+        {
+          "left": {
+            "id": "zero-amvara8",
+            "from": "lu-zero",
+            "to": "amvara8",
+            "label": "SSH",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "right": {
+            "id": "zero-amvara4",
+            "from": "lu-zero",
+            "to": "amvara4",
+            "label": "SSH bridge",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "point": [
+            129,
+            276
+          ],
+          "sharedNode": "lu-zero"
+        },
+        {
+          "left": {
+            "id": "zero-amvara9",
+            "from": "lu-zero",
+            "to": "amvara9",
+            "label": "SSH",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "right": {
+            "id": "zero-amvara10",
+            "from": "lu-zero",
+            "to": "amvara10",
+            "label": "SSH",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "point": [
+            122,
+            384
+          ],
+          "sharedNode": "lu-zero"
+        }
+      ],
+      "detours": [
+        {
+          "relationship": {
+            "id": "zero-amvara8",
+            "from": "lu-zero",
+            "to": "amvara8",
+            "label": "SSH",
+            "collectionIndex": 4,
+            "artifactIndex": 5
+          },
+          "bends": 3,
+          "stretch": 1
+        },
+        {
+          "relationship": {
+            "id": "zero-amvara6",
+            "from": "lu-zero",
+            "to": "amvara6",
+            "label": "SSH",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "bends": 3,
+          "stretch": 1
+        },
+        {
+          "relationship": {
+            "id": "zero-amvara4",
+            "from": "lu-zero",
+            "to": "amvara4",
+            "label": "SSH bridge",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "bends": 3,
+          "stretch": 1
+        },
+        {
+          "relationship": {
+            "id": "zero-amvara9",
+            "from": "lu-zero",
+            "to": "amvara9",
+            "label": "SSH",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "bends": 3,
+          "stretch": 1
+        },
+        {
+          "relationship": {
+            "id": "zero-amvara10",
+            "from": "lu-zero",
+            "to": "amvara10",
+            "label": "SSH",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "bends": 3,
+          "stretch": 1
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "lu-zero has 6 relationships facing its right side, which fits 3 ports: make that side at least 102px, or move some of those neighbours so they face another side of lu-zero.",
+      "lu-zero → amvara8 and lu-zero → amvara6 cross next to lu-zero: move node amvara8 or amvara6 so the two reach lu-zero from different sides (for example one level with it, one directly above or below it).",
+      "lu-zero → amvara8 and lu-zero → amvara4 cross next to lu-zero: move node amvara8 or amvara4 so the two reach lu-zero from different sides (for example one level with it, one directly above or below it).",
+      "lu-zero → amvara9 and lu-zero → amvara10 cross next to lu-zero: move node amvara9 or amvara10 so the two reach lu-zero from different sides (for example one level with it, one directly above or below it).",
+      "lu-zero → amvara8 needs 3 bends: move node lu-zero or amvara8 so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "lu-zero → amvara6 needs 3 bends: move node lu-zero or amvara6 so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "lu-zero → amvara4 needs 3 bends: move node lu-zero or amvara4 so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "lu-zero → amvara9 needs 3 bends: move node lu-zero or amvara9 so they share a row or column with matching centers, or sit diagonally with a clear corner."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

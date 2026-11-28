@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.json",
+    "sha256": "3ac6f8aa14633d6758c1292c38531afbc356492ece0e8382dd55a93b1fca9429",
+    "bytes": 5232
+  },
+  "artifact": {
+    "path": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.html",
+    "sha256": "7833bc7b58ff44398a33a4db23527552b434aa25c6d6374ff3190060a47b592a",
+    "bytes": 848604
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.finalize.json",
+    "summaryReceipt": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.finalize-summary.json",
+    "browserCheckReceipt": "/root/bots/maestro/docs/archify/maestro-runtime.architecture.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3624,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [],
+      "detours": [
+        {
+          "relationship": {
+            "id": "cursor-skills",
+            "from": "cursor",
+            "to": "skills",
+            "label": "load skill",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "bends": 3,
+          "stretch": 1
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "cursor → skills needs 3 bends: move node cursor or skills so they share a row or column with matching centers, or sit diagonally with a clear corner."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

@@ -1,11 +1,12 @@
 ---
 name: octopus
 description: >-
-  Opt-in Octopus Skill: Helio-3 The Lab outreach desk for Mad Octopus matches,
-  contacts, bundles, press/creator pitches, and a persistent agenda. Use ONLY
-  when Luipy explicitly activates it (e.g. "Activa Octopus Skill", "octopus",
-  "agenda Helio-3"). Do NOT load for normal Helio web/game coding, fleet ops,
-  Redmine, Discord runtime, or unrelated marketing. Legacy alias: helio-outreach.
+  Opt-in Octopus Skill: Helio-3 The Lab outreach desk with two agendas — (1) Mad
+  Octopus developer matches/bundles, (2) creators/press/publishers (YouTube,
+  TikTok, Twitch). Use ONLY when Luipy explicitly activates it (e.g. "Activa
+  Octopus Skill", "octopus", "agenda Helio-3", "agenda creators"). Do NOT load
+  for normal Helio web/game coding, fleet ops, Redmine, Discord runtime, or
+  unrelated marketing. Legacy alias: helio-outreach.
 disable-model-invocation: true
 ---
 
@@ -46,12 +47,18 @@ No cron, no background mail, no scheduled checks unless Luipy asks for them.
 |-------|------|------|
 | Skill | `.cursor/skills/octopus/SKILL.md` | Activation + workflow |
 | References | `.cursor/skills/octopus/references/` | Stable criteria + models |
-| Agenda (JSON) | `/root/bots/maestro/data/octopus/agenda.json` | **Only** editable register (JSON) |
-| Agenda view | `/root/bots/maestro/data/octopus/agenda.md` | Generated view (never edit by hand) |
-| History log | `/root/bots/maestro/data/octopus/history.jsonl` | Append-only change trail |
+| **Dev agenda** (JSON) | `/root/bots/maestro/data/octopus/agenda.json` | Mad Octopus / developer bundles |
+| Dev agenda view | `/root/bots/maestro/data/octopus/agenda.md` | Generated (never edit by hand) |
+| Dev history | `/root/bots/maestro/data/octopus/history.jsonl` | Append-only |
+| **Creators agenda** (JSON) | `/root/bots/maestro/data/octopus/creators.json` | YouTubers / TikTok / Twitch / publishers / press |
+| Creators view | `/root/bots/maestro/data/octopus/creators.md` | Generated (never edit by hand) |
+| Creators history | `/root/bots/maestro/data/octopus/creators-history.jsonl` | Append-only |
 
-Schema **v2**: one contact → many `games[]` (status per game). See
-`references/agenda-schema.md`.
+Two registers. Do **not** mix Mad Octopus developer matches into `creators.json`,
+or creator pitches into `agenda.json`.
+
+- Dev schema **v2**: one contact → many `games[]`. See `references/agenda-schema.md`.
+- Creators schema **v1**: one contact / channel. See `references/creators-schema.md`.
 
 `data/` is gitignored. Contacts stay on the Maestro host, **not** in the
 public web/press-kit tree and **not** in git.
@@ -81,7 +88,10 @@ only need unread / new mail.
 ## Behaviour with Luipy
 
 - Speak to Luipy in **Spanish**, concise.
-- Draft outbound emails in **English** unless another language is requested.
+- **Outbound mail language is not always English.** Use the contact’s
+  `mail_lang` when set (`en` / `es` / `ca`). If `mail_lang` is `ask`, null, or
+  unclear, **ask Luipy before drafting** - do not default to English blindly.
+  Agenda fields (`summary`, status tokens, notes) stay in **English**.
 - No emoticons.
 - **Forbidden in outbound mail (and Discord drafts for mail):** em dash `—`
   (U+2014). Use a comma, period, colon, or hyphen `-` instead. Never write `—`.
@@ -89,14 +99,25 @@ only need unread / new mail.
 - Always close outbound drafts with a final line **`Have a nice day!`**
   (Luipy habit; see `references/communication.md`).
 - Do **not** put Steam AppID numbers in outbound copy (use the Steam URL only).
+- **Creator/press pitches must include** Steam
+  `https://store.steampowered.com/app/5459740/Helio3_The_Lab/`, trailer
+  `https://youtu.be/hjqMR_gdCMQ`, and press kit
+  `https://helio3.ldeluipy.es/presskit/` (unless Luipy omits one). Do **not**
+  add a separate Demo store URL by default. Strip YouTube `?si=` params.
 - Do **not** put Mad Octopus / `madoctopus.fun` URLs in outbound bodies
   (URIBL greylist risk; keep match links in the agenda only).
 - Personal, clear, direct. Do not pretend to be a large team.
 - Do not invent names, studios, affinities, play sessions, dates, replies, or deals.
 - Separate facts, proposals, preferences, and pending data.
 - Read the agenda **before** preparing a contact.
-- Advance autonomously on lookups, drafts, and authorized internal updates.
-  Ask only when missing data would change the action.
+- Advance autonomously on **lookups**, agenda patches, and authorized
+  internal updates. Ask only when missing data would change the action.
+- **Inbound replies (creators or dev):** default = **review + agenda only**.
+  Do **not** draft or send a thank-you / ack / follow-up reply unless Luipy
+  explicitly asks (e.g. “prepara respuesta”, “draft reply”, “envía ack”).
+  Soft-positive replies (“I’ll check it out”) normally need **no** outbound.
+  Prefer short Discord summaries; do not invent optional ack drafts “por si
+  acaso” (token waste; Luipy 2026-11-16).
 - “Prepara un mail” ≠ send. Send only on explicit Luipy request with a
   resolved recipient and authorized scope (via **MMS**).
 - Never accept discounts, dates, exclusivity, or commercial commitments for Luipy.
@@ -106,27 +127,49 @@ only need unread / new mail.
 
 ## Session flow
 
-1. Read `references/helio3-context.md` + `agenda.json` (and relevant history).
+1. Read `references/helio3-context.md` + the right register (`agenda.json` and/or
+   `creators.json`) and relevant history.
 2. If the ask involves inbox mail, use **MMS** to fetch/summarize (do not invent).
 3. Identify the ask and existing commitments.
-4. Prepare reply or update. **Post drafts in Discord** (never the mail account).
+4. Update agenda from facts. **Draft outbound only when Luipy asked for a
+   mail/reply.** Post drafts in Discord (never the mail account). Inbox
+   review alone → summarize + patch agenda; no ack draft by default.
 5. Record only what actually happened.
 6. **Mark processed Mad Octopus / collab mail Seen** via MMS (batch OK).
 7. Show a short result and next step when one exists.
-8. Regenerate `agenda.md` from JSON after any write
-   (`python3 /root/bots/maestro/.cursor/skills/octopus/scripts/agenda_view.py`).
+8. Regenerate views after any write:
+   - Dev: `python3 …/octopus/scripts/agenda_view.py`
+   - Creators: `python3 …/octopus/scripts/creators_view.py`
 
 ### Agenda summary (“¿cómo va la agenda?”)
 
+Default = **dev** Mad Octopus agenda. If Luipy says creators / YouTubers /
+TikTok / publishers / prensa → use **creators** register.
+
 Discord-safe monospace block (no Markdown pipe tables):
+
+**Dev:**
 
 ```
 Contacto              Email                        Juego                        Estado juego       Proximo
 Mediaverse Labs       hello@mediaverselabs.com     IRON FURY                    identificado       draft Discord
-Mediaverse Labs       hello@mediaverselabs.com     The Night Shift              identificado       draft Discord
 ```
 
 (One row per **game**. Same contact may appear several times.)
+
+**Creators:**
+
+```
+Nombre           Tipo        Contactado  Video        Status           Resumen
+Patata           youtuber    si          en_espera    video_en_espera  Demo pitch EN
+```
+
+Creators fields: `contactado` = `no` | `borrador` | `si`;
+`video` = `n_a` | `no` | `en_espera` | `hecho`;
+`mail_lang` = `en` | `es` | `ca` | `ask` (outbound body only; agenda text stays English);
+`status` = short token (`identificado`, `borrador`, `contactado`, `respondio`,
+`key_enviada`, `video_en_espera`, `video_hecho`, `paso`, `cerrado`);
+`summary` = one short phrase **in English**.
 
 ## Update rules
 
@@ -172,17 +215,21 @@ When Luipy says Helio-3 is published (or asks “quién retomar al lanzar”):
 - `references/helio3-context.md` — product facts (refresh when confirmed)
 - `references/communication.md` — developer / press / creator criteria
 - `references/message-models.md` — draft patterns
-- `references/agenda-schema.md` — JSON field map
+- `references/agenda-schema.md` — Mad Octopus / developer JSON map
+- `references/creators-schema.md` — YouTubers / TikTok / publishers JSON map
 
 ## Quick operator phrases
 
 | Ask | Action |
 |-----|--------|
-| Activa Octopus Skill | Load skill + read agenda |
-| ¿Cómo va la agenda? | Summary table from JSON |
-| Prepara mail a X | Discord draft only; agenda `borrador_preparado` |
+| Activa Octopus Skill | Load skill + read both registers as needed |
+| ¿Cómo va la agenda? | Dev summary table (`agenda.json`) |
+| ¿Cómo va la agenda de creators / YouTubers? | Creators summary (`creators.json`) |
+| Prepara mail a X (dev) | Discord draft; dev game status `borrador_preparado` |
+| Prepara mail a Youtuber / publisher X | Discord draft; creators `contactado=borrador`, `status=borrador` |
 | Envía este mail a … | Hand off final text to **MMS** send (explicit) |
-| Lee el último mail / MMS | Use MMS, then Octopus for outreach draft if asked |
-| Registré respuesta de X: … | Patch inbound + status |
-| Helio-3 ya está publicado | List launch follow-ups; no auto-send |
-| Añade contacto … | Insert with dedupe |
+| Lee el último mail / MMS | Use MMS; summarize + agenda. Draft reply **only if asked** |
+| Registré respuesta de X: … | Patch inbound + status on the right register (no ack draft) |
+| Video de X publicado / en espera | Patch creators `video` + `status` |
+| Helio-3 ya está publicado / Demo live | List follow-ups; no auto-send |
+| Añade contacto … | Insert with dedupe into the right register |

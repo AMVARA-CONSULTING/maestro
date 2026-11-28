@@ -2,8 +2,8 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Maestro runtime — Laya gates + Cursor debate peer",
-    "output": "maestro-runtime-laya-chatgpt.architecture.html",
+    "title": "Maestro runtime — Laya gates + debate peer session",
+    "output": "docs/archify/maestro-runtime-laya-chatgpt.architecture.html",
     "quality_profile": "showcase",
     "viewBox": [1240, 760],
     "views": [
@@ -21,9 +21,9 @@
       },
       {
         "id": "debate",
-        "label": "Cursor debate peer",
-        "focus": ["maestro", "chatgpt", "cursor"],
-        "note": "Trigger /debate (persist) or NL. Ephemeral second Cursor (gpt-5.6-sol) n/3 → fix into primary → final reply = decisions + plan deltas. No OpenAI API key."
+        "label": "Debate peer session",
+        "focus": ["maestro", "debate-peer", "cursor"],
+        "note": "/debate: Maestro spawns a 2nd ephemeral cursor-agent (gpt-5.6-sol), not ChatGPT API. n/3 → fix → decisions + deltas."
       }
     ]
   },
@@ -52,7 +52,7 @@
       "sublabel": "lu-zero bot",
       "pos": [380, 332],
       "size": [140, 72],
-      "tag": "orch"
+      "tag": "v0.5.33"
     },
     {
       "id": "laya-harm",
@@ -87,19 +87,19 @@
       "size": [130, 60]
     },
     {
-      "id": "chatgpt",
+      "id": "debate-peer",
       "type": "backend",
       "label": "Debate peer",
-      "sublabel": "ephemeral Cursor · gpt-5.6-sol",
+      "sublabel": "2nd cursor-agent · gpt-5.6-sol",
       "pos": [380, 580],
-      "size": [160, 64]
+      "size": [170, 64]
     },
     {
       "id": "laya-reply",
       "type": "security",
       "label": "Laya Reply",
       "sublabel": "send | rewrite",
-      "pos": [200, 470],
+      "pos": [200, 520],
       "size": [140, 60]
     },
     {
@@ -114,7 +114,7 @@
       "id": "fleet",
       "type": "cloud",
       "label": "Fleet",
-      "sublabel": "SSH hub",
+      "sublabel": "SSH · CMDIP",
       "pos": [920, 332],
       "size": [130, 72]
     },
@@ -138,7 +138,7 @@
       "id": "projects",
       "type": "backend",
       "label": "Projects",
-      "sublabel": "trees",
+      "sublabel": "trees · howtocmdip",
       "pos": [1090, 450],
       "size": [120, 54]
     }
@@ -152,7 +152,7 @@
     {
       "kind": "region",
       "label": "lu-zero · Maestro home",
-      "wraps": ["maestro", "cursor", "chatgpt", "laya-reply"]
+      "wraps": ["maestro", "cursor", "debate-peer"]
     },
     {
       "kind": "region",
@@ -238,15 +238,15 @@
       "label": "trees"
     },
     {
-      "id": "maestro-chatgpt",
+      "id": "maestro-debate",
       "from": "maestro",
-      "to": "chatgpt",
-      "label": "debate n/3",
+      "to": "debate-peer",
+      "label": "2nd session n/3",
       "variant": "emphasis"
     },
     {
-      "id": "chatgpt-maestro",
-      "from": "chatgpt",
+      "id": "debate-maestro",
+      "from": "debate-peer",
       "to": "maestro",
       "label": "verdict",
       "variant": "dashed"
@@ -288,17 +288,17 @@
       "title": "Spine",
       "items": [
         "Luipy → Discord → Maestro → Cursor → Fleet",
-        "Fleet only: Redmine · OpenCloud · Projects",
+        "Fleet: Redmine · OpenCloud · Projects · CMDIP",
         "No cross-fleet spaghetti"
       ]
     },
     {
       "dot": "emerald",
-      "title": "Debate peer",
+      "title": "Debate peer (not ChatGPT API)",
       "items": [
-        "Ephemeral second Cursor (gpt-5.6-sol)",
-        "debate n/3 → verdict → fix into primary Cursor",
-        "Thread-only · OK or 3 rounds · no OpenAI API key"
+        "Maestro opens a second ephemeral cursor-agent chat",
+        "Model gpt-5.6-sol · tmp workspace · no OpenAI key",
+        "n/3 → verdict → reviser chat → decisions + plan deltas"
       ]
     }
   ]

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.json",
+    "sha256": "bb02a9ffa074d8f54efa9afc0de4ef8c0b0e9160940ffc17c6bfb321e829e749",
+    "bytes": 7181
+  },
+  "artifact": {
+    "path": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.html",
+    "sha256": "2424e73d923e52226bf57b8832d413846cac7e763d2baf0b950f5ab0d66255c9",
+    "bytes": 863504
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.finalize.json",
+    "summaryReceipt": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.finalize-summary.json",
+    "browserCheckReceipt": "/root/bots/maestro/docs/archify/maestro-runtime-laya-chatgpt.architecture.browser-check.json"
+  },
+  "visualReview": "not-requested",
+  "durationMs": 4424,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

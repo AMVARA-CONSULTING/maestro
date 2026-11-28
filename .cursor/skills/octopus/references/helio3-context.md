@@ -30,9 +30,16 @@ Volatile snapshot (refresh when Luipy confirms):
 
 - Game not yet published; no confirmed release date.
 - Luipy intends to ship soon, but **never promise dates**.
-- **Demo exists** (operator-confirmed 2026-11-03 for outreach wording). Still
-  verify Steam demo storefront status before claiming a public demo URL/live
-  listing if the contact needs a store link.
+- **Demo is live** on Steam; anyone can play (operator-confirmed; reconfirmed
+  2026-11-14 for creator outreach). Demo:
+  `https://store.steampowered.com/app/5544520/`. Full page:
+  `https://store.steampowered.com/app/5459740/Helio3_The_Lab/`.
+- **Creator/press pitch links (required):** Steam full page
+  `https://store.steampowered.com/app/5459740/Helio3_The_Lab/` + trailer
+  `https://youtu.be/hjqMR_gdCMQ` + press kit
+  `https://helio3.ldeluipy.es/presskit/`. Do **not** add a separate Demo URL in
+  pitches by default (Demo download is on the main Steam page). Strip YouTube
+  `?si=` tracking params.
 - Update release, platforms, price, demo, and press-kit facts when confirmed.
 
 Catalog siblings (code/web, not this agenda):

@@ -1,0 +1,194 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "architecture",
+  "quality": "showcase",
+  "startedAt": "2026-11-15T22:46:10.896Z",
+  "specification": {
+    "path": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+    "sha256": "b7460ec3c5baa8353a52fe6f395929252aeb78d4f789493c692ce7671086b052",
+    "bytes": 6277
+  },
+  "artifact": {
+    "path": "/root/bots/maestro/docs/archify/maestro-fleet.html",
+    "sha256": "8ac448e0940ff4266ae99a50432b2e4384577219c051105a405f4bb236107338",
+    "bytes": 716420
+  },
+  "stages": {
+    "validate": {
+      "status": "fail",
+      "exitCode": 1,
+      "durationMs": null,
+      "command": [
+        "/root/.nvm/versions/node/v22.23.4/bin/node",
+        "/root/outils/archify/archify/bin/archify.mjs",
+        "deliver",
+        "architecture",
+        "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+        "/root/bots/maestro/docs/archify/maestro-fleet.html",
+        "--quality",
+        "showcase",
+        "--json"
+      ],
+      "receipt": {
+        "schemaVersion": 1,
+        "ok": false,
+        "command": "deliver",
+        "receiptId": "edf0c426-cbd0-49f6-8346-d157d2b77425",
+        "stage": "render",
+        "type": "architecture",
+        "input": "/root/bots/maestro/docs/archify/maestro-fleet.architecture.json",
+        "output": "/root/bots/maestro/docs/archify/maestro-fleet.html",
+        "error": "Architecture layout validation failed:\n- Boundary \"CMDIP (not catalog SSH)\" extends outside the viewBox (top by 10px) — preserve wraps membership and repair the measured canvas side.",
+        "diagnostics": [
+          {
+            "code": "layout/boundary-out-of-bounds",
+            "severity": "error",
+            "message": "Boundary \"CMDIP (not catalog SSH)\" extends outside the viewBox (top by 10px) — preserve wraps membership and repair the measured canvas side.",
+            "subject": {
+              "diagramType": "architecture",
+              "boundary": {
+                "kind": "security-group",
+                "label": "CMDIP (not catalog SSH)",
+                "wraps": [
+                  "cmdip"
+                ]
+              }
+            },
+            "evidence": {
+              "bounds": {
+                "x": 270,
+                "y": -10,
+                "width": 204,
+                "height": 106
+              },
+              "viewBox": [
+                1180,
+                720
+              ],
+              "overflow": {
+                "left": 0,
+                "top": 10,
+                "right": 0,
+                "bottom": 0
+              },
+              "members": [
+                {
+                  "id": "cmdip",
+                  "type": "external",
+                  "label": "CMDIP",
+                  "x": 300,
+                  "y": 20,
+                  "width": 144,
+                  "height": 56,
+                  "pos": [
+                    300,
+                    20
+                  ]
+                }
+              ]
+            },
+            "supportedFixes": [
+              "move the wrapped components right by at least 0px and down by at least 10px, then revalidate connected routes and the opposite canvas sides; enlarging meta.viewBox cannot fix left/top overflow"
+            ]
+          }
+        ],
+        "provenance": "failed",
+        "update": {
+          "status": "unavailable",
+          "installedVersion": null,
+          "availableVersion": null,
+          "releaseNotes": null,
+          "checkedAt": null,
+          "source": null,
+          "noticeRequired": false,
+          "noticeText": null,
+          "reason": "disabled"
+        }
+      },
+      "execution": "embedded-in-deliver"
+    },
+    "deliver": {
+      "status": "not-run",
+      "execution": "blocked-by-validate"
+    }
+  },
+  "browserCheck": {
+    "requested": true,
+    "ran": false
+  },
+  "diagnostics": [
+    {
+      "code": "layout/boundary-out-of-bounds",
+      "severity": "error",
+      "message": "Boundary \"CMDIP (not catalog SSH)\" extends outside the viewBox (top by 10px) — preserve wraps membership and repair the measured canvas side.",
+      "subject": {
+        "diagramType": "architecture",
+        "boundary": {
+          "kind": "security-group",
+          "label": "CMDIP (not catalog SSH)",
+          "wraps": [
+            "cmdip"
+          ]
+        }
+      },
+      "evidence": {
+        "bounds": {
+          "x": 270,
+          "y": -10,
+          "width": 204,
+          "height": 106
+        },
+        "viewBox": [
+          1180,
+          720
+        ],
+        "overflow": {
+          "left": 0,
+          "top": 10,
+          "right": 0,
+          "bottom": 0
+        },
+        "members": [
+          {
+            "id": "cmdip",
+            "type": "external",
+            "label": "CMDIP",
+            "x": 300,
+            "y": 20,
+            "width": 144,
+            "height": 56,
+            "pos": [
+              300,
+              20
+            ]
+          }
+        ]
+      },
+      "supportedFixes": [
+        "move the wrapped components right by at least 0px and down by at least 10px, then revalidate connected routes and the opposite canvas sides; enlarging meta.viewBox cannot fix left/top overflow"
+      ]
+    }
+  ],
+  "evidence": {
+    "receipt": "/root/bots/maestro/docs/archify/maestro-fleet.finalize.json",
+    "summaryReceipt": "/root/bots/maestro/docs/archify/maestro-fleet.finalize-summary.json"
+  },
+  "visualReview": "not-requested",
+  "failedStage": "validate",
+  "finishedAt": "2026-11-15T22:46:11.280Z",
+  "durationMs": 383,
+  "update": {
+    "status": "unavailable",
+    "installedVersion": null,
+    "availableVersion": null,
+    "releaseNotes": null,
+    "checkedAt": null,
+    "source": null,
+    "noticeRequired": false,
+    "noticeText": null,
+    "reason": "disabled"
+  }
+}

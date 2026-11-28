@@ -10,6 +10,10 @@ Catalog `google-luipy`. Never Amvara / KM0 Search Console properties.
 Never enable billing or call paid Google services that incur charges. Stay on
 free GSC read paths; stop if a step might bill.
 
+## No API spam / ban risk (absolute)
+
+On failure: stop. Never loop URL Inspection or analytics. Ban risk is real.
+
 ## Authentication
 
 1. Same SA as google-cloud: `data/secrets/google/maestro-agent-516111.json`.

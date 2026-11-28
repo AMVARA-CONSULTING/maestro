@@ -75,12 +75,20 @@ python3 /root/bots/maestro/scripts/google_play.py reviews --limit 20
 Play services, billable Google APIs, ads, billing account changes). Read-only
 inspect is the default. If spend risk is unclear: **stop** and ask Luipy.
 
+### No API spam / ban risk (absolute)
+
+Play / Google can **permanently ban** API access.
+
+- Minimum calls. Prefer cache. No polling. No agent retry loops.
+- **On failure: stop** and report once — do not re-spam edits/list/enable.
+- CLI bounded backoff for transients only; never wrap with more retries.
+- One ephemeral edit per read batch when possible; always delete it.
+
 ### Other
 
 - **No secrets on Discord** (tokens, SA JSON, `.env`).
 - **Read-only:** never `edits.commit`, never upload, never publish from this skill.
 - Ephemeral edits: create → GET → **DELETE** (always). Do not leave open edits.
-- Reuse caches (5m) and bounded retries; do not poll or spam Play quotas.
 - Prefer `--package` when not Helio-3 (still Luipy apps only).
 
 ## Related

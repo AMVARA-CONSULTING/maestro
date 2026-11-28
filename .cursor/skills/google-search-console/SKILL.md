@@ -67,12 +67,20 @@ products, billing changes, chargeable APIs). GSC reads/analytics/inspect are
 fine within free quotas; do not chase paid SEO add-ons or billable side APIs.
 Unclear spend risk → **stop** and ask Luipy.
 
+### No API spam / ban risk (absolute)
+
+GSC / Google can **permanently ban** abusive use (especially URL Inspection).
+
+- Minimum calls. Prefer cache. Small `--limit`. No polling.
+- **On failure: stop** — do not retry analytics/inspect in a loop.
+- Never bulk-inspect URLs. Never hammer sitemap submit.
+- CLI bounded backoff for transients only; agents must not add more retries.
+
 ### Other
 
 - **No secrets on Discord.**
 - Prefer reads. No property add/delete from this CLI.
 - Serralleria: never submit/delete sitemaps (hard refuse in CLI).
-- Cache + bounded retries; avoid analytics spam (default small `--limit`, cached windows).
 - Luipy properties only — never Amvara GSC.
 
 ## Related

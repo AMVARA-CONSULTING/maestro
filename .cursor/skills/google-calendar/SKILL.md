@@ -67,6 +67,14 @@ python3 /root/bots/maestro/scripts/google_calendar.py events create --summary "T
 
 Never enable billing or call paid Google products that incur charges.
 
+### No API spam / ban risk (absolute)
+
+Google Calendar can **permanently ban** abusive API use.
+
+- Minimum calls. Prefer cache. No polling watches on the agenda.
+- **On failure: stop** and report once — do not re-spam list/freebusy/create.
+- CLI bounded backoff for transients only; agents must not add more retries.
+
 ### Privacy
 
 - Personal calendar data: summarize in Discord; avoid dumping full attendee lists / private descriptions unless Luipy asks.

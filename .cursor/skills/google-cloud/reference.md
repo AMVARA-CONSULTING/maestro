@@ -11,6 +11,11 @@ Never create billable resources, enable/link billing, or call paid Google
 services that incur charges. If enable/use fails for billing: stop and report.
 Never “fix” billing from Maestro.
 
+## No API spam / ban risk (absolute)
+
+On any hard failure (403/401/billing/invalid): **stop**. Do not loop retries at
+the agent layer. Permanent Google bans are possible.
+
 ## Authentication
 
 1. Service-account JSON lives at `data/secrets/google/maestro-agent-516111.json` (mode `600`).

@@ -10,6 +10,11 @@ Never Amvara calendars.
 Never enable billing or take billable Google actions. Calendar API use stays on
 the existing free/project path; stop if billing is required.
 
+## No API spam / ban risk (absolute)
+
+On failure: stop. No agenda polling loops. Do not retry-spam freeBusy/events.
+Ban risk is real.
+
 ## Authentication
 
 1. Same SA JSON as google-cloud.

@@ -10,6 +10,10 @@ Never Amvara Play accounts or packages.
 Never publish, buy, or enable paid Play/GCP paths that incur charges. Default
 read-only. Unclear spend risk → stop and ask Luipy.
 
+## No API spam / ban risk (absolute)
+
+On failure: stop. No polling / no agent retry storms. Play API bans are real.
+
 ## Authentication
 
 1. Same SA JSON as google-cloud: `data/secrets/google/maestro-agent-516111.json`.

@@ -88,12 +88,17 @@ python3 /root/bots/maestro/scripts/google_cloud.py service-accounts
 python3 /root/bots/maestro/scripts/google_cloud.py roles
 ```
 
-## Rate limits / anti-spam
+## Rate limits / anti-spam (ban risk)
 
-- Prefer `--filter` for available APIs. Never dump the full catalog to Discord.
+Google may **permanently ban** the SA/project for API abuse.
+
+- Prefer `--filter`. Never dump the full available-API catalog to Discord.
 - `enable` requires `--yes`. No loops, no polling watches.
-- CLI uses bounded retries with exponential backoff; caches under `data/secrets/google/cache/`.
-- **No real spend** (absolute): see Safety. Do **not** enable billing. Do **not** disable APIs without explicit approval.
+- **Minimum calls.** Prefer cache. CLI: bounded backoff for true transients only.
+- **On failure: stop.** Report once. Do **not** re-run the same failing call, fan
+  out parallel retries, or “check again” in a loop — ban risk is real.
+- **No real spend** (absolute): see Safety. Do **not** enable billing. Do **not**
+  disable APIs without explicit approval.
 
 ## Safety
 

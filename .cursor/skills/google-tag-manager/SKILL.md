@@ -43,6 +43,9 @@ python3 /root/bots/maestro/scripts/google_tag_manager.py workspaces --container 
 python3 /root/bots/maestro/scripts/google_tag_manager.py tags --container GTM-KGM5ZJLJ --summary
 python3 /root/bots/maestro/scripts/google_tag_manager.py triggers --container serralleria --summary
 python3 /root/bots/maestro/scripts/google_tag_manager.py variables --container serralleria --summary
+python3 /root/bots/maestro/scripts/google_tag_manager.py folders --container serralleria --summary
+python3 /root/bots/maestro/scripts/google_tag_manager.py built_in_variables --container serralleria --summary
+python3 /root/bots/maestro/scripts/google_tag_manager.py environments --container serralleria --summary
 python3 /root/bots/maestro/scripts/google_tag_manager.py versions --container serralleria
 python3 /root/bots/maestro/scripts/google_tag_manager.py versions --container serralleria --live --summary
 python3 /root/bots/maestro/scripts/google_tag_manager.py audit --container serralleria

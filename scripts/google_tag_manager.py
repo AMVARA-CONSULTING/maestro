@@ -426,12 +426,13 @@ def resolve_workspace(container_path: str, workspace: str = "", *, refresh: bool
 
 
 def _list_entity(workspace_path: str, kind: str, *, refresh: bool = False) -> list[dict[str, Any]]:
-    """kind: tags|triggers|variables|built_in_variables → response key tag|trigger|…"""
+    """kind: tags|triggers|variables|built_in_variables|folders → response key …"""
     key_map = {
         "tags": ("tags", "tag"),
         "triggers": ("triggers", "trigger"),
         "variables": ("variables", "variable"),
         "built_in_variables": ("built_in_variables", "builtInVariable"),
+        "folders": ("folders", "folder"),
     }
     if kind not in key_map:
         raise SystemExit(f"Unknown entity kind {kind}")
@@ -444,6 +445,19 @@ def _list_entity(workspace_path: str, kind: str, *, refresh: bool = False) -> li
     _, data = api_request("GET", f"{API_BASE}/{workspace_path}/{suffix}")
     items = list(data.get(resp_key) or [])
     _cache_set(cache_key, items)
+    return items
+
+
+def fetch_environments(container_path: str, *, refresh: bool = False) -> list[dict[str, Any]]:
+    cp = normalize_container_path(container_path)
+    key = f"environments_{cp.replace('/', '_')}"
+    if not refresh:
+        cached = _cache_get(key, LIST_CACHE_TTL)
+        if cached is not None:
+            return list(cached)
+    _, data = api_request("GET", f"{API_BASE}/{cp}/environments")
+    items = list(data.get("environment") or [])
+    _cache_set(key, items)
     return items
 
 
@@ -531,9 +545,22 @@ def audit_container(container_path: str, workspace_path: str, *, refresh: bool =
         consent = _consent_summary(t)
         ttype = str(t.get("type") or "")
         name = str(t.get("name") or "")
-        mid = params.get("measurementIdOverride") or params.get("measurementId") or params.get("tagId")
+        mid = None
+        for key in ("measurementIdOverride", "measurementId", "destinationId"):
+            val = params.get(key)
+            if isinstance(val, str) and val.startswith("G-"):
+                mid = val
+                break
         ename = params.get("eventName")
-        is_ga4 = ttype in ("gaawe", "googtag", "dest_ga") or "ga4" in name.lower() or "g-ts" in name.lower()
+        send_page_view = None
+        # GA4 config tags store send_page_view inside configSettingsTable
+        for item in params.get("configSettingsTable") or []:
+            if not isinstance(item, dict):
+                continue
+            mmap = {m.get("key"): m.get("value") for m in (item.get("map") or []) if isinstance(m, dict)}
+            if mmap.get("parameter") == "send_page_view":
+                send_page_view = mmap.get("parameterValue")
+        is_ga4 = ttype in ("gaawe", "googtag", "dest_ga") or "ga4" in name.lower()
         row = {
             "tagId": t.get("tagId"),
             "name": name,
@@ -541,6 +568,7 @@ def audit_container(container_path: str, workspace_path: str, *, refresh: bool =
             "eventName": ename,
             "measurementId": mid,
             "sendEcommerceData": params.get("sendEcommerceData"),
+            "send_page_view": send_page_view,
             "firingTriggerId": t.get("firingTriggerId"),
             "consent": consent,
         }
@@ -637,9 +665,11 @@ def cmd_capabilities(_: argparse.Namespace) -> int:
     rows = [
         ("whoami", "yes", "SA + readonly token"),
         ("accounts/containers/workspaces", "yes", "Discovery via Tag Manager API v2"),
-        ("tags/triggers/variables", "yes", "Workspace entities"),
+        ("tags/triggers/variables/folders", "yes", "Workspace entities"),
+        ("built_in_variables", "yes", "Workspace built-ins"),
+        ("environments", "yes", "Container environments (Live/Latest/…)"),
         ("versions / live", "yes", "version_headers + versions:live"),
-        ("audit", "yes", "GA4 events + consentSettings summary"),
+        ("audit", "yes", "GA4 events + consentSettings + destinationId"),
         ("create/update/publish", "no", "Hard refuse — read-only skill"),
     ]
     print("command\tsupported\tnotes")
@@ -677,7 +707,10 @@ def cmd_list_entities(args: argparse.Namespace) -> int:
         for it in items:
             slim.append(
                 {
-                    "id": it.get("tagId") or it.get("triggerId") or it.get("variableId"),
+                    "id": it.get("tagId")
+                    or it.get("triggerId")
+                    or it.get("variableId")
+                    or it.get("folderId"),
                     "name": it.get("name"),
                     "type": it.get("type"),
                 }
@@ -685,6 +718,25 @@ def cmd_list_entities(args: argparse.Namespace) -> int:
         _print_json({"container": cp, "workspace": wp, kind: slim, "count": len(slim)})
     else:
         _print_json({"container": cp, "workspace": wp, kind: items, "count": len(items)})
+    return 0
+
+
+def cmd_environments(args: argparse.Namespace) -> int:
+    cp = resolve_container(args.container)
+    items = fetch_environments(cp, refresh=args.refresh)
+    if args.summary:
+        slim = [
+            {
+                "environmentId": e.get("environmentId"),
+                "name": e.get("name"),
+                "type": e.get("type"),
+                "containerVersionId": e.get("containerVersionId"),
+            }
+            for e in items
+        ]
+        _print_json({"container": cp, "environment": slim, "count": len(slim)})
+    else:
+        _print_json({"container": cp, "environment": items, "count": len(items)})
     return 0
 
 
@@ -839,13 +891,19 @@ def build_parser() -> argparse.ArgumentParser:
     ws.add_argument("--refresh", action="store_true")
     ws.set_defaults(func=cmd_workspaces)
 
-    for name in ("tags", "triggers", "variables"):
+    for name in ("tags", "triggers", "variables", "folders", "built_in_variables"):
         sp = sub.add_parser(name, help=f"List workspace {name}")
         sp.add_argument("--container", default="")
         sp.add_argument("--workspace", default="", help="id, name, or path")
         sp.add_argument("--refresh", action="store_true")
         sp.add_argument("--summary", action="store_true")
         sp.set_defaults(func=cmd_list_entities, entity_kind=name)
+
+    envp = sub.add_parser("environments", help="List container environments")
+    envp.add_argument("--container", default="")
+    envp.add_argument("--refresh", action="store_true")
+    envp.add_argument("--summary", action="store_true")
+    envp.set_defaults(func=cmd_environments)
 
     ver = sub.add_parser("versions", help="Version headers, --live, or --version ID")
     ver.add_argument("--container", default="")

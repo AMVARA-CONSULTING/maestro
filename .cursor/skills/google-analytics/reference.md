@@ -55,7 +55,7 @@ Override with `--dimensions` / `--metrics`. `--compare` adds a previous equal-le
 - Admin `accountSummaries` empty ⇒ cannot auto-discover numeric property id; fill registry/`GOOGLE_ANALYTICS_PROPERTY_ID`.
 - Ecommerce metrics empty if no purchases / consent-gated events.
 - API returns top rows / sampled data under high volume.
-- No GTM Admin API in this skill.
+- GTM container inspection is skill `google-tag-manager` (not this GA4 skill).
 
 ## Examples
 

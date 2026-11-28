@@ -35,9 +35,11 @@ Container path form: `accounts/N/containers/M`.
 |---------|---------|
 | `doctor` | Token, API enabled, discovery, Serralleria probe + audit counts |
 | `accounts` / `containers` / `workspaces` | Discovery |
-| `tags` / `triggers` / `variables` | Workspace entities (`--summary` for slim JSON) |
+| `tags` / `triggers` / `variables` / `folders` | Workspace entities (`--summary` for slim JSON) |
+| `built_in_variables` | Workspace built-ins |
+| `environments` | Live / Latest / custom environments |
 | `versions` | Headers; `--live`; `--version ID` |
-| `audit` | GA4 tags (eventName, measurementId, ecommerce) + `consentSettings` |
+| `audit` | GA4 tags (`eventName`, `measurementId`/`destinationId`, ecommerce, `send_page_view`) + `consentSettings` |
 
 ## Serralleria
 

@@ -26,6 +26,10 @@ def main() -> int:
     assert args.summary is True
     args2 = parser.parse_args(["versions", "--live", "--summary"])
     assert args2.live is True
+    args3 = parser.parse_args(["environments", "--container", "GTM-KGM5ZJLJ", "--summary"])
+    assert args3.summary is True
+    args4 = parser.parse_args(["built_in_variables", "--summary"])
+    assert args4.entity_kind == "built_in_variables"
     print("OK google_tag_manager unit")
     return 0
 

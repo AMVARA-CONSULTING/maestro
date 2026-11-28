@@ -1,5 +1,10 @@
 # Google Play — reference
 
+## Ownership
+
+**Luipy only** (Helio-3 and other Luipy-linked Play apps). Catalog `google-luipy`.
+Never Amvara Play accounts or packages.
+
 ## Authentication
 
 1. Same SA JSON as google-cloud: `data/secrets/google/maestro-agent-516111.json`.

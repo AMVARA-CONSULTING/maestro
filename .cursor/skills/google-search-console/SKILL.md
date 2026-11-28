@@ -1,24 +1,33 @@
 ---
 name: google-search-console
 description: >-
-  Google Search Console for Maestro: list properties, Search Analytics,
-  URL Inspection, and sitemap list/get (submit/delete gated). Use when Luipy
-  asks about Search Console, GSC, SEO queries/impressions, URL inspection,
-  sitemaps, ldeluipy.es, or serralleriasolidaria.cat via API. Reuses google-cloud
-  SA credentials. Read-only by default; never mutate serralleria.
+  Luipy-only Google Search Console (ldeluipy.es, serralleriasolidaria.cat).
+  Never Amvara. List properties, Search Analytics, URL Inspection, sitemap
+  list/get (submit/delete gated). Use when Luipy asks about Search Console,
+  GSC, SEO queries, URL inspection, sitemaps, Activa Google Search Console, or
+  catalog google-luipy. Read-only by default; never mutate serralleria.
 disable-model-invocation: true
 ---
 
-# Google Search Console (Maestro)
+# Google Search Console (Luipy)
 
-Opt-in. Load when Luipy names **Search Console** / **GSC** / **Activa Google Search Console**, or asks for property analytics / URL inspection / sitemaps via API.
+Opt-in. Load when Luipy names **Search Console** / **GSC** / **Activa Google Search Console**, binds catalog **`google-luipy`**, or asks for Luipy property analytics / URL inspection / sitemaps via API.
 
-Not an MCP server. **Skill + helper CLI** on lu-zero. Reuses **google-cloud** credentials. JWT scopes:
+Not an MCP server. **Skill + helper CLI** on lu-zero. Reuses **google-cloud** Luipy credentials. JWT scopes:
 
 | Mode | Scope |
 |------|-------|
 | Reads | `https://www.googleapis.com/auth/webmasters.readonly` |
 | Mutations | `https://www.googleapis.com/auth/webmasters` (requires `--yes`) |
+
+## Ownership (hard rule — never Amvara)
+
+| Item | Owner |
+|------|-------|
+| GSC properties below | **Luipy** |
+| GCP / SA | **Luipy** (`google-luipy`) |
+
+Do **not** use this skill for Amvara / KM0 / amvara.de Search Console properties. Amvara GSC asks → refuse and clarify.
 
 ## Known properties (Luipy grants)
 
@@ -32,8 +41,9 @@ Not an MCP server. **Skill + helper CLI** on lu-zero. Reuses **google-cloud** cr
 | Layer | Role |
 |-------|------|
 | Skill + `reference.md` | When/how agents operate GSC |
+| Catalog `google-luipy` | Bound-project CONTEXT |
 | `scripts/google_search_console.py` | CLI |
-| `scripts/google_cloud.py` | Shared secrets / API enable |
+| `scripts/google_cloud.py` | Shared Luipy secrets / API enable |
 | `data/secrets/google/cache/searchconsole/` | Tokens + response caches |
 
 ## CLI (preferred)
@@ -54,9 +64,11 @@ Sitemap **submit/delete** require `--yes` and are **blocked** for serralleria. D
 - Prefer reads. No billing. No property add/delete from this CLI.
 - Serralleria: never submit/delete sitemaps (hard refuse in CLI).
 - Cache + bounded retries; avoid analytics spam (default small `--limit`, cached windows).
+- Luipy properties only — never Amvara GSC.
 
 ## Related
 
-- Foundation: `google-cloud` (enable `searchconsole.googleapis.com`).
-- Details: `reference.md`.
-- Redmine: `#8066`.
+- Catalog: `contexts/google-luipy/CONTEXT.md`
+- Foundation: `google-cloud`
+- Details: `reference.md`
+- Redmine: `#8066`

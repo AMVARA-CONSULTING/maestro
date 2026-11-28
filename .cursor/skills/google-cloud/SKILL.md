@@ -1,38 +1,48 @@
 ---
 name: google-cloud
 description: >-
-  Maestro Google Cloud foundation: discover/enable Google APIs and inspect the
-  Maestro GCP project via isolated gcloud + service account. Use when Luipy
-  asks about Google Cloud, GCP, gcloud, enabling Google APIs, or the
-  maestro-agent project. Product reads: google-play, google-search-console. Not for
-  Gmail / Drive / Calendar / Analytics product integrations yet.
+  Luipy-only Google Cloud foundation (GCP project maestro-agent-516111):
+  discover/enable Google APIs and inspect the Maestro SA project. Never Amvara.
+  Use when Luipy asks about Google Cloud, GCP, gcloud, enabling Google APIs, or
+  catalog google-luipy. Product reads: google-play, google-search-console.
 disable-model-invocation: true
 ---
 
-# Google Cloud (Maestro foundation)
+# Google Cloud (Luipy foundation)
 
-Opt-in. Load when Luipy names **Google Cloud** / **GCP** / **gcloud** / **Activa Google Cloud**, or asks to list/enable Google APIs on the Maestro project.
+Opt-in. Load when Luipy names **Google Cloud** / **GCP** / **gcloud** / **Activa Google Cloud**, binds catalog **`google-luipy`**, or asks to list/enable Google APIs on the Maestro Luipy project.
 
 Not an MCP server. **Skill + helper CLI** on lu-zero. Prefer official `gcloud`; no extra Google client libraries.
 
-## Scope (this PoC)
+## Ownership (hard rule — never Amvara)
+
+| Item | Owner |
+|------|-------|
+| GCP `maestro-agent-516111` | **Luipy** |
+| SA `maestro@maestro-agent-516111.iam.gserviceaccount.com` | **Luipy** |
+| Catalog | **`google-luipy`** |
+
+Do **not** use this skill, SA, or project for AMVARA / KM0 / Satisfecho Google work. Amvara Google asks → refuse and clarify (this is Luipy-only).
+
+## Scope
 
 | In scope | Out of scope |
 |----------|----------------|
-| Auth, project inspect, API list/check/enable | Gmail / Drive / Calendar / Analytics / Search Console |
+| Auth, project inspect, API list/check/enable | Gmail / Drive / Calendar / GA product apps |
 | List service accounts + SA IAM roles (read) | Enabling billing, mutating IAM, creating keys |
-| Diagnose missing permissions (explain only) | Product CLIs (see below) |
+| Diagnose missing permissions (explain only) | Any Amvara GCP project |
 
-Product skills reusing these credentials: **`google-play`**, **`google-search-console`**.
+Product skills (same Luipy ownership): **`google-play`**, **`google-search-console`**.
 
 ## Layout
 
 | Layer | Role |
 |-------|------|
 | Skill + `reference.md` | When/how agents operate GCP safely |
+| Catalog `google-luipy` | Bound-project CONTEXT pack |
 | `scripts/google_cloud.py` | whoami, project, apis, service-accounts, roles, doctor |
 | `.env` | Paths + project id (no private key inline) |
-| `data/secrets/google/` | SA JSON + isolated `CLOUDSDK_CONFIG` + API caches (gitignored, mode 700/600) |
+| `data/secrets/google/` | SA JSON + isolated `CLOUDSDK_CONFIG` + caches (gitignored, 700/600) |
 
 ## Project lock
 
@@ -70,8 +80,8 @@ python3 /root/bots/maestro/scripts/google_cloud.py doctor
 python3 /root/bots/maestro/scripts/google_cloud.py whoami
 python3 /root/bots/maestro/scripts/google_cloud.py project
 python3 /root/bots/maestro/scripts/google_cloud.py apis enabled
-python3 /root/bots/maestro/scripts/google_cloud.py apis check androidpublisher.googleapis.com
-python3 /root/bots/maestro/scripts/google_cloud.py apis available --filter androidpublisher
+python3 /root/bots/maestro/scripts/google_cloud.py apis check searchconsole.googleapis.com
+python3 /root/bots/maestro/scripts/google_cloud.py apis available --filter searchconsole
 python3 /root/bots/maestro/scripts/google_cloud.py apis enable SOME_API.googleapis.com --yes
 python3 /root/bots/maestro/scripts/google_cloud.py service-accounts
 python3 /root/bots/maestro/scripts/google_cloud.py roles
@@ -81,19 +91,20 @@ python3 /root/bots/maestro/scripts/google_cloud.py roles
 
 - Prefer `--filter` for available APIs. Never dump the full catalog to Discord.
 - `enable` requires `--yes`. No loops, no polling watches.
-- CLI uses bounded retries with exponential backoff on transient errors; caches enabled (5m) and optional available (24h) lists under `data/secrets/google/cache/`.
+- CLI uses bounded retries with exponential backoff; caches under `data/secrets/google/cache/`.
 - Do **not** enable billing. Do **not** disable APIs without explicit approval.
 
 ## Safety
 
 - **No secrets on Discord** (tokens, SA JSON, private keys, `.env`).
 - Restrict filesystem modes: dirs `700`, credential/cache files `600`.
-- Project-locked to `maestro-agent-516111`.
-- Enabling an API ≠ product access (e.g. Play Console still needs manual linking).
+- Project-locked to `maestro-agent-516111` (Luipy).
+- Enabling an API ≠ product access (Play / GSC still need Console linking).
 
 ## Related
 
-- Play Console reads: skill `google-play` + `scripts/google_play.py`.
-- Search Console: skill `google-search-console` + `scripts/google_search_console.py`.
-- Details + examples: `reference.md` in this skill directory.
-- Redmine Maestro hub: `#8066`.
+- Catalog pack: `contexts/google-luipy/CONTEXT.md`
+- Play: skill `google-play` + `scripts/google_play.py`
+- Search Console: skill `google-search-console` + `scripts/google_search_console.py`
+- Details: `reference.md`
+- Redmine hub: `#8066`

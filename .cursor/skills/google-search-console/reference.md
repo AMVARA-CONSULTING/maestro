@@ -1,5 +1,10 @@
 # Google Search Console — reference
 
+## Ownership
+
+**Luipy only** (`sc-domain:ldeluipy.es`, `sc-domain:serralleriasolidaria.cat`).
+Catalog `google-luipy`. Never Amvara / KM0 Search Console properties.
+
 ## Authentication
 
 1. Same SA as google-cloud: `data/secrets/google/maestro-agent-516111.json`.

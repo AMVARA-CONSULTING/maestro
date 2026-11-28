@@ -1,38 +1,48 @@
 ---
 name: google-play
 description: >-
-  Google Play Developer API for Maestro (Helio-3 and other linked apps):
-  read tracks, listings, bundles, details, reviews via the Maestro service
-  account. Use when Luipy asks about Google Play, Play Console API, Helio-3
-  store listing, release tracks, or Activa Google Play. Read-only by default;
-  never publish or upload without an explicit later write command.
+  Luipy-only Google Play Developer API (Helio-3 es.ldeluipy.helio3 and other
+  Luipy-linked apps). Never Amvara. Read tracks, listings, bundles, details,
+  reviews via the Maestro SA. Use when Luipy asks about Google Play, Play
+  Console API, Helio-3 store/release data, Activa Google Play, or catalog
+  google-luipy. Read-only by default; never publish/upload without an explicit
+  later write command.
 disable-model-invocation: true
 ---
 
-# Google Play (Maestro)
+# Google Play (Luipy)
 
-Opt-in. Load when Luipy names **Google Play** / **Play Console** / **Activa Google Play**, or asks about Helio-3 store/release data via API.
+Opt-in. Load when Luipy names **Google Play** / **Play Console** / **Activa Google Play**, binds catalog **`google-luipy`**, or asks about Helio-3 store/release data via API.
 
-Not an MCP server. **Skill + helper CLI** on lu-zero. Reuses **google-cloud** credentials (`GOOGLE_APPLICATION_CREDENTIALS` + isolated `CLOUDSDK_CONFIG`). Issues a JWT access token with scope `https://www.googleapis.com/auth/androidpublisher` (gcloud ADC tokens lack this scope).
+Not an MCP server. **Skill + helper CLI** on lu-zero. Reuses **google-cloud** Luipy credentials. JWT scope `https://www.googleapis.com/auth/androidpublisher` (gcloud ADC tokens lack this scope).
+
+## Ownership (hard rule — never Amvara)
+
+| Item | Owner |
+|------|-------|
+| Play apps linked to Maestro SA | **Luipy** |
+| Default package `es.ldeluipy.helio3` | **Luipy** (Helio-3) |
+| GCP / SA | **Luipy** (`google-luipy`) |
+
+Do **not** target Amvara Play apps or Amvara Google accounts with this skill. Amvara Play asks → refuse and clarify.
 
 ## Scope
 
 | In scope (read) | Out of scope / blocked |
 |-----------------|------------------------|
 | App details, tracks, listings, bundles, APKs, reviews | Commit edit / upload AAB / publish |
-| Ephemeral edit create+delete (required for most reads) | Legacy `inappproducts` (Play returns migrate error) |
+| Ephemeral edit create+delete (required for most reads) | Legacy `inappproducts` (migrate error) |
 | Capability probe / doctor | Orders / voided purchases (permission missing) |
-
-Product integrations beyond read inspect stay future work.
 
 ## Layout
 
 | Layer | Role |
 |-------|------|
 | Skill + `reference.md` | When/how agents call Play safely |
+| Catalog `google-luipy` | Bound-project CONTEXT |
 | `scripts/google_play.py` | Read CLI |
-| `scripts/google_cloud.py` | Shared env / secret paths / harden |
-| `data/secrets/google/` | SA JSON + token/response caches (gitignored) |
+| `scripts/google_cloud.py` | Shared Luipy env / secrets |
+| `data/secrets/google/` | SA JSON + token/response caches |
 
 ## Defaults
 
@@ -63,10 +73,11 @@ python3 /root/bots/maestro/scripts/google_play.py reviews --limit 20
 - **Read-only:** never `edits.commit`, never upload, never publish from this skill.
 - Ephemeral edits: create → GET → **DELETE** (always). Do not leave open edits.
 - Reuse caches (5m) and bounded retries; do not poll or spam Play quotas.
-- Prefer `--package` when not Helio-3.
+- Prefer `--package` when not Helio-3 (still Luipy apps only).
 
 ## Related
 
-- Foundation: skill `google-cloud` (API enablement / GCP project).
-- Details: `reference.md` in this skill directory.
-- Redmine Maestro hub: `#8066`.
+- Catalog: `contexts/google-luipy/CONTEXT.md`
+- Foundation: skill `google-cloud`
+- Details: `reference.md`
+- Redmine hub: `#8066`

@@ -1,5 +1,10 @@
 # Google Cloud foundation — reference
 
+## Ownership
+
+**Luipy only.** GCP project `maestro-agent-516111` and the Maestro SA are not Amvara.
+Catalog id: `google-luipy`. Never use for AMVARA / KM0 Google work.
+
 ## Authentication
 
 1. Service-account JSON lives at `data/secrets/google/maestro-agent-516111.json` (mode `600`).

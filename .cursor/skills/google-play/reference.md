@@ -21,9 +21,9 @@ On failure: stop. No polling / no agent retry storms. Play API bans are real.
 3. Access tokens cached under `data/secrets/google/cache/play/androidpublisher_token.json` (mode `600`, refresh ~1h).
 4. Plain `gcloud auth print-access-token` is **not** enough (missing Play scope).
 
-Play Console must list the SA as a user with app access (Luipy completed this for Helio-3).
+Play Console must list the SA as a user with app access (Luipy completed this for Helio-3), including permission to release to **testing** tracks for `upload-bundle`.
 
-## Ephemeral edits
+## Ephemeral edits (reads)
 
 Most store/release GETs require an **edit** id:
 
@@ -31,7 +31,26 @@ Most store/release GETs require an **edit** id:
 2. `GET …/edits/{editId}/…`
 3. `DELETE …/edits/{editId}`
 
-Maestro **never** calls `…:commit`. Deleting the edit discards it. This does not publish or change the live store listing.
+Read paths **never** call `…:commit`. Deleting the edit discards it. This does not publish or change the live store listing.
+
+## Testing upload (writes)
+
+Command: `upload-bundle` (requires `--yes`).
+
+1. Validate AAB path / size / `.aab` suffix
+2. Refuse `production`; allow only `internal` | `alpha` | `beta`
+3. Without `--yes`: print JSON plan and exit (no Play write)
+4. With `--yes`:
+   1. `POST …/edits`
+   2. Media `POST` upload to `…/upload/androidpublisher/v3/…/bundles?uploadType=media`
+   3. `PUT …/tracks/{track}` with versionCodes + status
+   4. `POST …/edits/{editId}:commit` (unless `--no-commit`)
+   5. On failure before commit: best-effort `DELETE` edit
+
+Default `--status` is `draft` (appears in Console without rolling out to testers).
+Use `--status completed` only when Luipy asks to roll out on that testing track.
+
+Closed testing in Play Console maps to track **`alpha`**.
 
 ## CLI map
 
@@ -45,6 +64,7 @@ Maestro **never** calls `…:commit`. Deleting the edit discards it. This does n
 | `bundles` [`--limit`] | GET edits/bundles | |
 | `apks` | GET edits/apks | Often empty for AAB-only apps |
 | `reviews` | GET reviews | Pagination via `--token` |
+| `upload-bundle` | media upload + track PUT + commit | Testing tracks; `--yes` required |
 | `capabilities` | local table | No API call |
 
 ## Helio-3 validation (read-only)
@@ -69,6 +89,7 @@ Observed with Maestro SA:
 | details / tracks list / listings list | 5 minutes |
 
 Transient HTTP 429/5xx → up to 4 retries with exponential backoff (`1.5s * 2^n`).
+AAB media upload uses a longer timeout (600s).
 
 ## Missing permissions / manual actions
 
@@ -77,7 +98,7 @@ Transient HTTP 429/5xx → up to 4 retries with exponential backoff (`1.5s * 2^n
 | Finance / voided purchases | Grant finance-related Play permission if Luipy wants order void reads |
 | In-app products API | Use new monetization APIs when wired; or Console UI |
 | Other apps | Invite SA on each Play app (or account-level) before `--package` works |
-| Writes (upload/publish) | Not implemented; require a new explicit skill change + Luipy approval |
+| Production upload | Hard refuse in CLI; Console UI only unless Luipy asks for a future change |
 
 ## Examples
 
@@ -85,12 +106,15 @@ Transient HTTP 429/5xx → up to 4 retries with exponential backoff (`1.5s * 2^n
 python3 /root/bots/maestro/scripts/google_play.py doctor --package es.ldeluipy.helio3
 python3 /root/bots/maestro/scripts/google_play.py tracks --track alpha
 python3 /root/bots/maestro/scripts/google_play.py listings --language es-ES
+python3 /root/bots/maestro/scripts/google_play.py upload-bundle \
+  --aab /path/Helio-3.aab --track alpha
+python3 /root/bots/maestro/scripts/google_play.py upload-bundle \
+  --aab /path/Helio-3.aab --track alpha --status draft --yes
 ```
 
-## Reuse
+## Agent rules
 
-Future write commands (if approved) should:
-
-1. Keep the same JWT scope + SA
-2. Require `--yes` and refuse commit/publish unless explicitly named
-3. Stay in this skill or a thin sibling — do not duplicate credential loading
+1. Never call `upload-bundle --yes` unless Luipy explicitly asked to upload in that turn
+2. Prefer `--status draft` unless they asked to roll out to testers
+3. Never target `production`
+4. Do not spam retries on failure

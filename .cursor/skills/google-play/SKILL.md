@@ -3,10 +3,11 @@ name: google-play
 description: >-
   Luipy-only Google Play Developer API (Helio-3 es.ldeluipy.helio3 and other
   Luipy-linked apps). Never Amvara. Read tracks, listings, bundles, details,
-  reviews via the Maestro SA. Use when Luipy asks about Google Play, Play
+  reviews via the Maestro SA. Gated AAB upload to testing tracks
+  (internal/alpha/beta) with --yes. Use when Luipy asks about Google Play, Play
   Console API, Helio-3 store/release data, Activa Google Play, or catalog
-  google-luipy. Read-only by default; never publish/upload without an explicit
-  later write command.
+  google-luipy. Read-only by default; never upload without explicit Luipy ask
+  + --yes; never production.
 disable-model-invocation: true
 ---
 
@@ -28,11 +29,12 @@ Do **not** target Amvara Play apps or Amvara Google accounts with this skill. Am
 
 ## Scope
 
-| In scope (read) | Out of scope / blocked |
-|-----------------|------------------------|
-| App details, tracks, listings, bundles, APKs, reviews | Commit edit / upload AAB / publish |
+| In scope | Out of scope / blocked |
+|----------|------------------------|
+| App details, tracks, listings, bundles, APKs, reviews | Production upload / production publish |
 | Ephemeral edit create+delete (required for most reads) | Legacy `inappproducts` (migrate error) |
-| Capability probe / doctor | Orders / voided purchases (permission missing) |
+| `upload-bundle` to **testing** tracks (`internal`, `alpha`, `beta`) with `--yes` | Orders / voided purchases (permission missing) |
+| Capability probe / doctor | Any write without `--yes` |
 
 ## Layout
 
@@ -40,7 +42,7 @@ Do **not** target Amvara Play apps or Amvara Google accounts with this skill. Am
 |-------|------|
 | Skill + `reference.md` | When/how agents call Play safely |
 | Catalog `google-luipy` | Bound-project CONTEXT |
-| `scripts/google_play.py` | Read CLI |
+| `scripts/google_play.py` | Read CLI + gated testing upload |
 | `scripts/google_cloud.py` | Shared Luipy env / secrets |
 | `data/secrets/google/` | SA JSON + token/response caches |
 
@@ -52,6 +54,7 @@ Do **not** target Amvara Play apps or Amvara Google accounts with this skill. Am
 | Service account | `maestro@maestro-agent-516111.iam.gserviceaccount.com` |
 | Default package | `es.ldeluipy.helio3` (Helio-3) |
 | Env override | `GOOGLE_PLAY_DEFAULT_PACKAGE` |
+| Closed testing (Console) | Track `alpha` |
 
 ## CLI (preferred)
 
@@ -66,6 +69,27 @@ python3 /root/bots/maestro/scripts/google_play.py listings --language en-US
 python3 /root/bots/maestro/scripts/google_play.py bundles --limit 10
 python3 /root/bots/maestro/scripts/google_play.py reviews --limit 20
 ```
+
+### Testing upload (gated)
+
+Requires an explicit Luipy ask **and** `--yes`. Default release status is `draft`.
+
+```bash
+# Dry plan only (no Play write):
+python3 /root/bots/maestro/scripts/google_play.py upload-bundle \
+  --aab /path/to/Helio-3.aab --track alpha
+
+# Real upload to closed testing (alpha), draft release:
+python3 /root/bots/maestro/scripts/google_play.py upload-bundle \
+  --aab /path/to/Helio-3.aab --track alpha --status draft --yes
+
+# Roll out to testers on that track:
+python3 /root/bots/maestro/scripts/google_play.py upload-bundle \
+  --aab /path/to/Helio-3.aab --track alpha --status completed \
+  --note-en "Bug fixes" --note-es "Bug fixes" --yes
+```
+
+Allowed tracks: `internal`, `alpha`, `beta`. **`production` is hard-refused.**
 
 ## Safety
 
@@ -83,12 +107,14 @@ Play / Google can **permanently ban** API access.
 - **On failure: stop** and report once — do not re-spam edits/list/enable.
 - CLI bounded backoff for transients only; never wrap with more retries.
 - One ephemeral edit per read batch when possible; always delete it.
+- Upload creates one edit → upload → track update → commit (or delete edit on failure).
 
 ### Other
 
-- **No secrets on Discord** (tokens, SA JSON, `.env`).
-- **Read-only:** never `edits.commit`, never upload, never publish from this skill.
-- Ephemeral edits: create → GET → **DELETE** (always). Do not leave open edits.
+- **No secrets on Discord** (tokens, SA JSON, `.env`, keystore passwords).
+- **Read-first.** Do not call `upload-bundle` unless Luipy explicitly asks to upload.
+- Without `--yes`, print plan only (no Play write).
+- Never upload to **production** from this skill/CLI.
 - Prefer `--package` when not Helio-3 (still Luipy apps only).
 
 ## Related
@@ -97,4 +123,4 @@ Play / Google can **permanently ban** API access.
 - Foundation: skill `google-cloud`
 - Android Vitals / crash-ANR: skill `google-play-reporting`
 - Details: `reference.md`
-- Redmine hub: `#8066`
+- Redmine hub: `#8066` / google-luipy doc `#8533`

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Maestro Google Play Developer CLI (read-focused).
+"""Maestro Google Play Developer CLI (read-first; gated testing uploads).
 
 Reuses Maestro Google Cloud service-account credentials with the
 ``androidpublisher`` OAuth scope. Prefer official Android Publisher REST v3.
@@ -9,10 +9,10 @@ Default package: es.ldeluipy.helio3 (Helio-3). Override with --package or
 GOOGLE_PLAY_DEFAULT_PACKAGE.
 
 Safety: default operations are read-only. Ephemeral edits are created only
-when required for tracks/listings/bundles/details, then deleted. Never commit,
-upload, publish, or mutate store content from this CLI unless a future
-explicit write command is added (none today). Never take actions that create
-real economic cost.
+when required for tracks/listings/bundles/details, then deleted. Writing is
+limited to ``upload-bundle`` for testing tracks (internal / alpha / beta),
+always requiring ``--yes``. Production uploads are refused. Never take actions
+that create real economic cost.
 """
 
 from __future__ import annotations
@@ -39,6 +39,7 @@ import google_cloud as gc  # noqa: E402
 import jwt  # PyJWT (already on lu-zero)
 
 BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3"
+UPLOAD_BASE = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3"
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 DEFAULT_PACKAGE = "es.ldeluipy.helio3"
 CACHE_DIR = gc.CACHE_DIR / "play"
@@ -46,6 +47,10 @@ TOKEN_CACHE = CACHE_DIR / "androidpublisher_token.json"
 MAX_RETRIES = gc.MAX_RETRIES
 BACKOFF_BASE_SEC = gc.BACKOFF_BASE_SEC
 PLAY_CACHE_TTL_SEC = 300
+TESTING_TRACKS = frozenset({"internal", "alpha", "beta"})
+RELEASE_STATUSES = frozenset({"draft", "completed", "halted", "inProgress"})
+MIN_AAB_BYTES = 1_000_000
+UPLOAD_TIMEOUT_SEC = 600
 
 
 def _ensure_play_cache() -> None:
@@ -276,6 +281,106 @@ def _print_json(data: Any) -> None:
     print(json.dumps(data, indent=2, ensure_ascii=False, sort_keys=True))
 
 
+def _normalize_track(track: str) -> str:
+    t = (track or "").strip().lower()
+    if not t:
+        raise SystemExit("Missing --track (internal | alpha | beta)")
+    if t == "production":
+        raise SystemExit(
+            "Refusing production track. upload-bundle only allows testing tracks: "
+            "internal, alpha, beta."
+        )
+    if t not in TESTING_TRACKS:
+        raise SystemExit(
+            f"Unsupported track {track!r}. Allowed testing tracks: "
+            + ", ".join(sorted(TESTING_TRACKS))
+        )
+    return t
+
+
+def _normalize_status(status: str) -> str:
+    s = (status or "draft").strip()
+    if s not in RELEASE_STATUSES:
+        raise SystemExit(
+            f"Unsupported --status {status!r}. Allowed: "
+            + ", ".join(sorted(RELEASE_STATUSES))
+        )
+    return s
+
+
+def _validate_aab(path: Path) -> Path:
+    if not path.is_file():
+        raise SystemExit(f"AAB not found: {path}")
+    size = path.stat().st_size
+    if size < MIN_AAB_BYTES:
+        raise SystemExit(
+            f"AAB too small ({size} bytes); refusing upload (min {MIN_AAB_BYTES})"
+        )
+    if path.suffix.lower() != ".aab":
+        raise SystemExit(f"Expected .aab file, got: {path.name}")
+    return path
+
+
+def _delete_edit_best_effort(package: str, edit_id: str) -> None:
+    try:
+        api_request("DELETE", f"/applications/{package}/edits/{edit_id}")
+    except SystemExit as exc:
+        print(f"# warn: failed to delete edit {edit_id}: {exc}", file=sys.stderr)
+
+
+def upload_bundle_media(package: str, edit_id: str, aab_path: Path) -> dict[str, Any]:
+    """Media upload of an AAB into an open edit. Never prints tokens."""
+    token = access_token()
+    query = urllib.parse.urlencode({"uploadType": "media"})
+    url = f"{UPLOAD_BASE}/applications/{package}/edits/{edit_id}/bundles?{query}"
+    raw = aab_path.read_bytes()
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/octet-stream",
+        "Accept": "application/json",
+    }
+    last_status = 0
+    last_body = ""
+    for attempt in range(MAX_RETRIES + 1):
+        req = urllib.request.Request(url, data=raw, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=UPLOAD_TIMEOUT_SEC) as resp:
+                body = resp.read().decode("utf-8")
+                parsed: Any = json.loads(body) if body.strip() else {}
+                if not isinstance(parsed, dict):
+                    raise SystemExit(f"Unexpected upload response: {parsed!r}")
+                return parsed
+        except urllib.error.HTTPError as exc:
+            last_status = exc.code
+            last_body = exc.read().decode("utf-8", errors="replace")
+            if attempt < MAX_RETRIES and _is_transient_http(exc.code, last_body):
+                time.sleep(BACKOFF_BASE_SEC * (2**attempt))
+                if exc.code == 401:
+                    access_token(force_refresh=True)
+                    token = access_token()
+                    headers["Authorization"] = f"Bearer {token}"
+                continue
+            hint = _permission_hint(exc.code, last_body)
+            msg = (
+                f"Play upload HTTP {exc.code} POST bundles: {last_body[:500]}"
+            )
+            if hint:
+                raise SystemExit(f"{msg}\nHint: {hint}") from exc
+            raise SystemExit(msg) from exc
+    raise SystemExit(
+        f"Play upload failed after retries: HTTP {last_status} {last_body[:300]}"
+    )
+
+
+def _invalidate_track_cache(package: str) -> None:
+    path = CACHE_DIR / f"tracks_{package}.json"
+    try:
+        if path.is_file():
+            path.unlink()
+    except OSError:
+        pass
+
+
 def cmd_whoami(_: argparse.Namespace) -> int:
     sa = _sa_info()
     print(f"account\t{sa['client_email']}")
@@ -357,7 +462,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print("probe\tinappproducts\tFAIL")
             errors.append(f"inappproducts: {exc}")
 
-    print("limits\tread_only\tno_commit\tno_upload\tno_publish")
+    print(
+        "limits\ttesting_upload_gated\tno_production\trequires_yes\t"
+        "tracks=internal,alpha,beta"
+    )
     print(f"package\t{package}")
     if errors:
         print("doctor\tFAIL")
@@ -465,6 +573,110 @@ def cmd_reviews(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_upload_bundle(args: argparse.Namespace) -> int:
+    """Upload AAB to a testing track. Requires --yes. Never production."""
+    package = args.package or default_package()
+    track = _normalize_track(args.track)
+    status = _normalize_status(args.status)
+    aab_path = _validate_aab(Path(args.aab).expanduser().resolve())
+    size = aab_path.stat().st_size
+    release_name = (args.name or "").strip() or None
+    notes: list[dict[str, str]] = []
+    if args.note_en:
+        notes.append({"language": "en-US", "text": args.note_en})
+    if args.note_es:
+        notes.append({"language": "es-ES", "text": args.note_es})
+
+    plan = {
+        "action": "upload-bundle",
+        "package": package,
+        "track": track,
+        "status": status,
+        "aab": str(aab_path),
+        "aab_bytes": size,
+        "commit": not args.no_commit,
+        "release_name": release_name,
+        "release_notes": notes,
+    }
+    if not args.yes:
+        print("plan\trefused_without_--yes")
+        _print_json(plan)
+        raise SystemExit(
+            "Refusing upload-bundle without --yes "
+            "(dry plan printed above; no Play write performed)"
+        )
+
+    edit_id: str | None = None
+    committed = False
+    try:
+        st, created = api_request("POST", f"/applications/{package}/edits", body={})
+        if st not in (200, 201) or not isinstance(created, dict) or not created.get("id"):
+            raise SystemExit(f"Failed to create edit: HTTP {st} {created!r}")
+        edit_id = str(created["id"])
+        print(f"edit\tcreated\t{edit_id}")
+
+        bundle = upload_bundle_media(package, edit_id, aab_path)
+        version_code = bundle.get("versionCode")
+        if version_code is None:
+            raise SystemExit(f"Upload returned no versionCode: {bundle!r}")
+        print(f"bundle\tuploaded\tversionCode={version_code}")
+
+        release: dict[str, Any] = {
+            "versionCodes": [str(version_code)],
+            "status": status,
+        }
+        if release_name:
+            release["name"] = release_name
+        if notes:
+            release["releaseNotes"] = notes
+        track_body = {"track": track, "releases": [release]}
+        _, track_resp = api_request(
+            "PUT",
+            f"/applications/{package}/edits/{edit_id}/tracks/{track}",
+            body=track_body,
+        )
+        print(f"track\tupdated\t{track}\tstatus={status}")
+
+        if args.no_commit:
+            print(f"edit\tleft_open\t{edit_id}\t(no commit; delete manually if unused)")
+            result = {
+                "ok": True,
+                "committed": False,
+                "editId": edit_id,
+                "versionCode": version_code,
+                "track": track,
+                "status": status,
+                "bundle": bundle,
+                "trackResponse": track_resp,
+            }
+            _print_json(result)
+            return 0
+
+        _, commit_resp = api_request(
+            "POST", f"/applications/{package}/edits/{edit_id}:commit"
+        )
+        committed = True
+        _invalidate_track_cache(package)
+        print(f"edit\tcommitted\t{edit_id}")
+        result = {
+            "ok": True,
+            "committed": True,
+            "editId": edit_id,
+            "versionCode": version_code,
+            "track": track,
+            "status": status,
+            "bundle": bundle,
+            "trackResponse": track_resp,
+            "commit": commit_resp,
+        }
+        _print_json(result)
+        return 0
+    except SystemExit:
+        if edit_id and not committed:
+            _delete_edit_best_effort(package, edit_id)
+        raise
+
+
 def cmd_capabilities(_: argparse.Namespace) -> int:
     rows = [
         ("whoami", "yes", "SA identity + scoped token"),
@@ -477,7 +689,12 @@ def cmd_capabilities(_: argparse.Namespace) -> int:
         ("reviews", "yes", "GET reviews (may be empty)"),
         ("inappproducts", "no", "Legacy API blocked (migrate message)"),
         ("orders/voided", "no", "Insufficient Play finance permission"),
-        ("commit/upload/publish", "no", "Intentionally not implemented"),
+        (
+            "upload-bundle",
+            "gated",
+            "Testing tracks only (internal/alpha/beta); requires --yes; no production",
+        ),
+        ("production upload", "no", "Hard refuse"),
     ]
     print("command\tsupported\tnotes")
     for cmd, supported, notes in rows:
@@ -496,7 +713,10 @@ def _add_package_arg(sp: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="google_play.py",
-        description="Maestro Google Play Developer CLI (read-focused).",
+        description=(
+            "Maestro Google Play Developer CLI "
+            "(read-first; gated testing-track AAB upload)."
+        ),
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -532,6 +752,37 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--limit", type=int, default=20, help="maxResults")
             sp.add_argument("--token", default="", help="Pagination token")
             sp.add_argument("--lang", default="", help="translationLanguage")
+
+    ub = sub.add_parser(
+        "upload-bundle",
+        help="Upload AAB to a testing track (internal/alpha/beta); requires --yes",
+    )
+    _add_package_arg(ub)
+    ub.add_argument("--aab", required=True, help="Path to .aab file")
+    ub.add_argument(
+        "--track",
+        required=True,
+        help="Testing track only: internal | alpha | beta (production refused)",
+    )
+    ub.add_argument(
+        "--status",
+        default="draft",
+        help="Release status (default: draft). completed rolls out to that track.",
+    )
+    ub.add_argument("--name", default="", help="Optional release name")
+    ub.add_argument("--note-en", default="", help="Optional en-US release notes")
+    ub.add_argument("--note-es", default="", help="Optional es-ES release notes")
+    ub.add_argument(
+        "--no-commit",
+        action="store_true",
+        help="Upload + assign track but leave edit open (advanced; avoid)",
+    )
+    ub.add_argument(
+        "--yes",
+        action="store_true",
+        help="Required confirmation for any Play write",
+    )
+    ub.set_defaults(func=cmd_upload_bundle)
 
     return p
 

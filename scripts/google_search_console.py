@@ -445,6 +445,212 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+# Hard cap: never bulk-inspect (GSC ban risk).
+AUDIT_INSPECT_HARD_CAP = 10
+AUDIT_FETCH_TIMEOUT_SEC = 20
+AUDIT_UA = "MaestroGSCAudit/1.0"
+
+
+def _http_get_bytes(url: str, *, timeout: int = AUDIT_FETCH_TIMEOUT_SEC) -> tuple[str, int, bytes, dict[str, str]]:
+    req = urllib.request.Request(url, headers={"User-Agent": AUDIT_UA}, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        headers = {k: v for k, v in resp.headers.items()}
+        return resp.geturl(), int(resp.status), resp.read(), headers
+
+
+def _extract_sitemap_locs(xml_text: str) -> list[str]:
+    # Minimal parse; sitemap XML is flat enough for <loc>.
+    import re
+
+    return [u.strip() for u in re.findall(r"<loc>\s*([^<]+)\s*</loc>", xml_text) if u.strip()]
+
+
+def _parse_html_signals(html: str) -> dict[str, Any]:
+    import re
+
+    head = html[:120000]
+    robots: list[str] = []
+    for m in re.finditer(
+        r'<meta[^>]+name=["\'](robots|googlebot)["\'][^>]*content=["\']([^"\']*)["\']',
+        head,
+        re.I,
+    ):
+        robots.append(f"{m.group(1).lower()}={m.group(2)}")
+    for m in re.finditer(
+        r'<meta[^>]+content=["\']([^"\']*)["\'][^>]*name=["\'](robots|googlebot)["\']',
+        head,
+        re.I,
+    ):
+        robots.append(f"{m.group(2).lower()}={m.group(1)}")
+    canons = re.findall(
+        r'<link[^>]+rel=["\']canonical["\'][^>]*href=["\']([^"\']+)["\']',
+        head,
+        re.I,
+    )
+    if not canons:
+        canons = re.findall(
+            r'<link[^>]+href=["\']([^"\']+)["\'][^>]*rel=["\']canonical["\']',
+            head,
+            re.I,
+        )
+    noindex = any("noindex" in r.lower() for r in robots)
+    return {
+        "robots_meta": robots,
+        "canonical": canons[0] if canons else "",
+        "noindex_meta": noindex,
+    }
+
+
+def _norm_url(u: str) -> str:
+    return (u or "").strip().rstrip("/")
+
+
+def _audit_classify(row: dict[str, Any]) -> tuple[str, str]:
+    """Return (action, reason_code). action: KEEP|FIX|IGNORE|CHECK."""
+    if row.get("error"):
+        return "CHECK", "fetch_error"
+    if row.get("noindex_meta") or row.get("noindex_header"):
+        # Intentional for app/utility paths is common; still surface.
+        path = urllib.parse.urlparse(row.get("final") or row.get("url") or "").path
+        if path.rstrip("/").endswith("/play") or path.rstrip("/").endswith("404"):
+            return "IGNORE", "noindex_intentional_likely"
+        return "FIX", "excluded_by_noindex"
+    if not row.get("canonical"):
+        return "FIX", "missing_canonical"
+    canon = _norm_url(str(row.get("canonical")))
+    final = _norm_url(str(row.get("final") or row.get("url") or ""))
+    if canon and final and canon != final:
+        # Alternate with canonical pointing elsewhere = often healthy.
+        return "IGNORE", "alternate_with_canonical"
+    return "KEEP", "ok"
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    """Local sitemap/HTML audit (+ optional capped URL Inspection).
+
+    Does **not** replace GSC Page-indexing report (Google has no API for that).
+    """
+    site = resolve_site(args)
+    inspect_limit = max(0, min(int(args.inspect_limit), AUDIT_INSPECT_HARD_CAP))
+    max_urls = max(1, min(int(args.max_urls), 200))
+
+    # Discover sitemaps via API (1 call).
+    sm_url = f"{WEBMASTERS_BASE}/sites/{enc_site(site)}/sitemaps"
+    _, sm_data = api_request("GET", sm_url)
+    feeds = [
+        str(s.get("path") or "").strip()
+        for s in ((sm_data or {}).get("sitemap") or [])
+        if str(s.get("path") or "").strip()
+    ]
+    if not feeds:
+        raise SystemExit(f"No sitemaps listed for {site}")
+
+    urls: list[str] = []
+    seen: set[str] = set()
+    for feed in feeds:
+        try:
+            _, _, raw, _ = _http_get_bytes(feed)
+            for loc in _extract_sitemap_locs(raw.decode("utf-8", "replace")):
+                if loc not in seen:
+                    seen.add(loc)
+                    urls.append(loc)
+        except Exception as exc:  # noqa: BLE001 - report and continue other feeds
+            print(f"warn\tsitemap_fetch\t{feed}\t{exc}", file=sys.stderr)
+
+    urls = urls[:max_urls]
+    rows: list[dict[str, Any]] = []
+    for url in urls:
+        row: dict[str, Any] = {"url": url}
+        try:
+            final, status, body, headers = _http_get_bytes(url)
+            row.update({"final": final, "status": status})
+            xrobots = headers.get("X-Robots-Tag") or headers.get("x-robots-tag") or ""
+            row["noindex_header"] = "noindex" in xrobots.lower()
+            if xrobots:
+                row["x_robots_tag"] = xrobots
+            ctype = (headers.get("Content-Type") or "").lower()
+            sniff = body.lstrip()[:64].lower()
+            looks_html = "html" in ctype or sniff.startswith((b"<!doctype", b"<html", b"<head"))
+            if looks_html:
+                signals = _parse_html_signals(body.decode("utf-8", "replace"))
+                row.update(signals)
+            else:
+                row["canonical"] = ""
+                row["robots_meta"] = []
+                row["noindex_meta"] = False
+            row["redirected"] = _norm_url(final) != _norm_url(url)
+        except Exception as exc:  # noqa: BLE001
+            row["error"] = str(exc)[:200]
+        action, reason = _audit_classify(row)
+        row["action"] = action
+        row["reason"] = reason
+        rows.append(row)
+
+    # Optional capped inspect only for FIX/CHECK rows.
+    to_inspect = [
+        r for r in rows if r.get("action") in ("FIX", "CHECK") and not r.get("error")
+    ][:inspect_limit]
+    for r in to_inspect:
+        target = r.get("final") or r.get("url")
+        try:
+            _, data = api_request(
+                "POST",
+                INSPECT_URL,
+                body={
+                    "inspectionUrl": target,
+                    "siteUrl": site,
+                    "languageCode": args.lang or "en-US",
+                },
+            )
+            idx = ((data or {}).get("inspectionResult") or {}).get("indexStatusResult") or {}
+            r["inspect"] = {
+                "coverageState": idx.get("coverageState"),
+                "verdict": idx.get("verdict"),
+                "indexingState": idx.get("indexingState"),
+                "robotsTxtState": idx.get("robotsTxtState"),
+                "pageFetchState": idx.get("pageFetchState"),
+            }
+        except SystemExit as exc:
+            r["inspect_error"] = str(exc)[:240]
+            break  # stop further inspect on failure (no spam)
+
+    summary: dict[str, int] = {}
+    for r in rows:
+        summary[r.get("reason") or "unknown"] = summary.get(r.get("reason") or "unknown", 0) + 1
+
+    out = {
+        "site": site,
+        "sitemap_feeds": feeds,
+        "url_count": len(rows),
+        "inspect_attempted": len(to_inspect),
+        "inspect_limit": inspect_limit,
+        "summary": summary,
+        "note": (
+            "Local sitemap/HTML audit. Does not replace GSC Page-indexing UI. "
+            "Google has no public API for reason→URL example lists."
+        ),
+        "rows": rows,
+    }
+    if args.json:
+        _print_json(out)
+    else:
+        print(f"site\t{site}")
+        print(f"urls\t{len(rows)}\tinspect\t{len(to_inspect)}/{inspect_limit}")
+        for k, v in sorted(summary.items(), key=lambda kv: (-kv[1], kv[0])):
+            print(f"summary\t{k}\t{v}")
+        print("action\treason\turl\tdetail")
+        for r in rows:
+            if r.get("action") == "KEEP" and not args.verbose:
+                continue
+            detail = r.get("error") or r.get("canonical") or ";".join(r.get("robots_meta") or [])
+            if r.get("inspect"):
+                detail = f"{detail} | inspect={r['inspect'].get('coverageState')}"
+            print(
+                f"{r.get('action')}\t{r.get('reason')}\t{r.get('url')}\t{detail}"
+            )
+    return 0
+
+
 def cmd_capabilities(_: argparse.Namespace) -> int:
     rows = [
         ("whoami", "yes", "SA + readonly token"),
@@ -452,9 +658,15 @@ def cmd_capabilities(_: argparse.Namespace) -> int:
         ("site", "yes", "Get one property permission"),
         ("analytics", "yes", "Search Analytics query (read)"),
         ("inspect", "yes", "URL Inspection index:inspect"),
+        (
+            "audit",
+            "yes",
+            "Sitemap/HTML audit + optional capped inspect (not Page-indexing report)",
+        ),
         ("sitemaps list/get", "yes", "List/get submitted sitemaps"),
         ("sitemaps submit/delete", "gated", "Requires --yes; blocked on serralleria"),
         ("sites add/delete", "no", "Not implemented (avoid property churn)"),
+        ("page-indexing report", "no", "Google UI only; no public API"),
     ]
     print("command\tsupported\tnotes")
     for a, b, c in rows:
@@ -617,6 +829,32 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--url", required=True, help="Fully-qualified URL under the property")
     inspect.add_argument("--lang", default="en-US")
     inspect.set_defaults(func=cmd_inspect)
+
+    audit = sub.add_parser(
+        "audit",
+        help="Sitemap/HTML audit (+ optional capped inspect). Not Page-indexing report.",
+    )
+    audit.add_argument("--site", required=True)
+    audit.add_argument(
+        "--max-urls",
+        type=int,
+        default=80,
+        help="Max sitemap URLs to fetch locally (cap 200)",
+    )
+    audit.add_argument(
+        "--inspect-limit",
+        type=int,
+        default=0,
+        help=f"Optional URL Inspection for FIX/CHECK rows only (cap {AUDIT_INSPECT_HARD_CAP})",
+    )
+    audit.add_argument("--lang", default="en-US")
+    audit.add_argument("--json", action="store_true", help="Full JSON dump")
+    audit.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Include KEEP rows in text output",
+    )
+    audit.set_defaults(func=cmd_audit)
 
     sm = sub.add_parser("sitemaps", help="Sitemap list/get/submit/delete")
     sm_sub = sm.add_subparsers(dest="sitemaps_cmd", required=True)

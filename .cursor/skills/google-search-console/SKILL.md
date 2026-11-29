@@ -3,9 +3,10 @@ name: google-search-console
 description: >-
   Luipy-only Google Search Console (ldeluipy.es, serralleriasolidaria.cat).
   Never Amvara. List properties, Search Analytics, URL Inspection, sitemap
-  list/get (submit/delete gated). Use when Luipy asks about Search Console,
-  GSC, SEO queries, URL inspection, sitemaps, Activa Google Search Console, or
-  catalog google-luipy. Read-only by default; never mutate serralleria.
+  HTML audit (not Page-indexing report), sitemap list/get (submit/delete gated).
+  Use when Luipy asks about Search Console, GSC, SEO queries, URL inspection,
+  indexing emails, sitemaps, Activa Google Search Console, or catalog
+  google-luipy. Read-only by default; never mutate serralleria.
 disable-model-invocation: true
 ---
 
@@ -53,8 +54,11 @@ python3 /root/bots/maestro/scripts/google_search_console.py doctor
 python3 /root/bots/maestro/scripts/google_search_console.py sites
 python3 /root/bots/maestro/scripts/google_search_console.py analytics --site sc-domain:ldeluipy.es --dimensions query --limit 10
 python3 /root/bots/maestro/scripts/google_search_console.py inspect --site sc-domain:ldeluipy.es --url https://ldeluipy.es/
+python3 /root/bots/maestro/scripts/google_search_console.py audit --site sc-domain:ldeluipy.es --max-urls 80
 python3 /root/bots/maestro/scripts/google_search_console.py sitemaps list --site sc-domain:serralleriasolidaria.cat
 ```
+
+`audit` = local sitemap/HTML check (canonical / noindex). Optional `--inspect-limit N` (hard cap 10) only for FIX/CHECK rows. **Does not** replace GSC Page-indexing UI (Google has no API for reason→URL lists). Never remove `/lab/` from sitemaps without an explicit Luipy ask.
 
 Sitemap **submit/delete** require `--yes` and are **blocked** for serralleria. Do not call them during validation.
 

@@ -45,6 +45,8 @@ python3 /root/bots/maestro/scripts/google_search_console.py sites
 python3 /root/bots/maestro/scripts/google_search_console.py site --site sc-domain:ldeluipy.es
 python3 /root/bots/maestro/scripts/google_search_console.py analytics --site sc-domain:ldeluipy.es --days 7 --dimensions query,page --limit 25
 python3 /root/bots/maestro/scripts/google_search_console.py inspect --site sc-domain:serralleriasolidaria.cat --url https://serralleriasolidaria.cat/
+python3 /root/bots/maestro/scripts/google_search_console.py audit --site sc-domain:ldeluipy.es --max-urls 80
+python3 /root/bots/maestro/scripts/google_search_console.py audit --site sc-domain:ldeluipy.es --inspect-limit 3
 python3 /root/bots/maestro/scripts/google_search_console.py sitemaps list --site sc-domain:ldeluipy.es
 python3 /root/bots/maestro/scripts/google_search_console.py sitemaps get --site sc-domain:ldeluipy.es --feed https://ldeluipy.es/sitemap.xml
 # writes (never on serralleria):
@@ -52,6 +54,11 @@ python3 /root/bots/maestro/scripts/google_search_console.py sitemaps submit --si
 ```
 
 Default analytics window: last 7 days ending ~3 days ago (GSC lag).
+
+`audit` fetches listed sitemap feeds over HTTP, parses HTML for canonical/noindex,
+classifies KEEP/FIX/IGNORE/CHECK. Optional `--inspect-limit` (cap 10) runs URL
+Inspection only on FIX/CHECK. Stops further inspect on first API failure.
+Not a substitute for the Console **Page indexing** report (no public API).
 
 ## Caching / retries
 
@@ -79,6 +86,7 @@ Mutations matching `serralleriasolidaria.cat` / `serralleria` are **always refus
 | Item | Notes |
 |------|-------|
 | Property add/delete | Not implemented |
+| Page indexing report | UI only — no API to list reasons/examples by date |
 | Inspect quota | Daily inspect limits apply — do not loop |
 | Analytics completeness | API returns top rows, not necessarily all queries |
 | Restricted users | If permission drops below Full/Restricted needed for an op, doctor/hint explains Console fix |

@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.20] - 2026-12-02
+
+- Persist thread titles: middle segment is display scope via catalog `thread_host_label` (e.g. `AMVARA`, `SKILLs`); unbound / `none` uses literal `?????`. SSH/catalog `host` unchanged.
+
 ## [0.6.16] - 2026-11-28
 
 - Schedules: reload registry each tick (CLI adds visible without restart); `discord_post` optional `guild_id` / `--guild-id` for non-primary home.

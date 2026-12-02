@@ -685,6 +685,43 @@ def _thread_label(project_id: str, text: str = "") -> str:
     return slug
 
 
+_UNBOUND_THREAD_SCOPE = "?????"
+
+# Built-in display scopes when catalog omits thread_host_label (hosts JSON is
+# gitignored on this fleet). Catalog field always wins when set.
+_DEFAULT_THREAD_HOST_LABELS: dict[str, str] = {
+    "howtohome": "AMVARA",
+    "howtocmdip": "AMVARA",
+    "fleet-cve": "AMVARA",
+    "archify": "SKILLs",
+    "impeccable": "SKILLs",
+    "ui-ux-pro-max": "SKILLs",
+}
+
+
+def _thread_scope_label(
+    project_id: str,
+    host: str,
+    *,
+    thread_host_label: str | None = None,
+) -> str:
+    """Middle Discord title segment (display only; not SSH host).
+
+    Unbound / ``none`` → literal ``?????``. Catalog ``thread_host_label``
+    overrides built-in defaults (AMVARA / SKILLs for selected projects).
+    """
+    override = (thread_host_label or "").strip()
+    if override:
+        return override
+    pid = (project_id or "").strip().casefold()
+    if pid in {"", "none", "unbound"}:
+        return _UNBOUND_THREAD_SCOPE
+    built_in = _DEFAULT_THREAD_HOST_LABELS.get(pid)
+    if built_in:
+        return built_in
+    return (host or "").strip() or "unknown"
+
+
 def _thread_name(
     project_id: str,
     host: str,
@@ -692,16 +729,22 @@ def _thread_name(
     cursor_chat_id: str,
     text: str = "",
     label: str | None = None,
+    thread_host_label: str | None = None,
 ) -> str:
-    """Discord thread title: ``label · host · <cursor-stamp>``.
+    """Discord thread title: ``label · scope · <cursor-stamp>``.
 
-    Third field matches Redmine collapse stamps: first 8 hex chars of the
-    Cursor chat UUID (not Discord HHMM). New unbound / soft-``maestro`` binds
-    use a slug from the first operator message (create-time only).
+    Middle field is a display scope (catalog ``thread_host_label``, else host,
+    else ``?????`` when unbound). Third field matches Redmine collapse stamps:
+    first 8 hex chars of the Cursor chat UUID (not Discord HHMM). New unbound /
+    soft-``maestro`` binds use a slug from the first operator message
+    (create-time only).
     """
     stamp = cursor_session_stamp(cursor_chat_id)
     lab = (label or "").strip() or _thread_label(project_id, text)
-    return f"{lab} · {host} · {stamp}"[:100]
+    mid = _thread_scope_label(
+        project_id, host, thread_host_label=thread_host_label
+    )
+    return f"{lab} · {mid} · {stamp}"[:100]
 
 
 class MaestroBot(discord.Client):
@@ -3129,7 +3172,13 @@ class MaestroBot(discord.Client):
         agent_label = "Ollama" if session_resolved.is_ollama else "Cursor"
         catalog_host = project.host if project is not None else self.settings.local_host
         name = _thread_name(
-            project_id, catalog_host, cursor_chat_id=chat_id, text=text
+            project_id,
+            catalog_host,
+            cursor_chat_id=chat_id,
+            text=text,
+            thread_host_label=(
+                project.thread_host_label if project is not None else None
+            ),
         )
 
         reuse_notify = (
@@ -3991,11 +4040,15 @@ class MaestroBot(discord.Client):
         old_label = ""
         if rec.thread_name and " · " in rec.thread_name:
             old_label = rec.thread_name.split(" · ", 1)[0].strip()
+        entry = self.catalog.get(rec.project_id) if rec.project_id else None
         name = _thread_name(
             rec.project_id,
             rec.host,
             cursor_chat_id=chat_id,
             label=old_label or None,
+            thread_host_label=(
+                entry.thread_host_label if entry is not None else None
+            ),
         )
         rec2 = self.sessions.get_active(thread_id)
         if rec2 is not None:

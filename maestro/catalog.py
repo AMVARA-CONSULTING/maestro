@@ -36,6 +36,9 @@ class ProjectEntry:
     autoagents: AutoagentsInfo | None = None
     #: Hub / documentation Redmine issue for this catalog project (MaestroBot notes).
     redmine_doc_issue_id: int | None = None
+    #: Optional middle segment for Discord persist thread titles
+    #: (``label · <this> · stamp``). Does not change SSH/catalog host.
+    thread_host_label: str | None = None
 
     @property
     def label(self) -> str:
@@ -151,6 +154,13 @@ def _parse_redmine_doc_issue_id(raw: object) -> int | None:
     return n if n > 0 else None
 
 
+def _parse_thread_host_label(raw: object) -> str | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip()
+    return s or None
+
+
 def load_host_catalog(catalog_dir: Path, host: str) -> HostCatalog:
     path = catalog_dir / "hosts" / f"{host}.json"
     if not path.is_file():
@@ -184,6 +194,9 @@ def load_host_catalog(catalog_dir: Path, host: str) -> HostCatalog:
                 autoagents=_parse_autoagents(item.get("autoagents")),
                 redmine_doc_issue_id=_parse_redmine_doc_issue_id(
                     item.get("redmine_doc_issue_id")
+                ),
+                thread_host_label=_parse_thread_host_label(
+                    item.get("thread_host_label")
                 ),
             )
         )

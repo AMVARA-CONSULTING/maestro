@@ -11,7 +11,8 @@
       "context": "contexts/example-bot",
       "aliases": ["example"],
       "active": true,
-      "redmine_doc_issue_id": 0
+      "redmine_doc_issue_id": 0,
+      "thread_host_label": "AMVARA"
     }
   ]
 }

@@ -46,3 +46,15 @@ Optional per-project field in `catalog/hosts/<host>.json`:
 - Injected into persist `/ca` session context.
 - Used by MaestroBot close notes on `/thread_end` (plus any `#issue` ids mentioned in the thread).
 - Skill: `.cursor/skills/redmine-notes/SKILL.md`.
+
+## Persist thread title scope
+
+Optional per-project field (Discord title middle segment only; does **not** change SSH host):
+
+```json
+"thread_host_label": "AMVARA"
+```
+
+- Title shape: `label · <thread_host_label|host|?????> · <cursor-stamp>`.
+- Unbound / `none` → literal `?????`.
+- Examples on lu-zero: `howtohome` / `howtocmdip` / `fleet-cve` → `AMVARA`; `archify` / `impeccable` / `ui-ux-pro-max` → `SKILLs`.

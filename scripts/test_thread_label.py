@@ -15,6 +15,7 @@ from maestro.bot import (  # noqa: E402
     _slug_looks_secret,
     _thread_label,
     _thread_name,
+    _thread_scope_label,
 )
 
 
@@ -65,8 +66,19 @@ def test_thread_name_shape() -> None:
         text="Inspect HAProxy on amvara2",
     )
     assert name.startswith("Inspect HAProxy")
-    assert " · lu-zero · 3e3b58ff" in name
+    assert " · ????? · 3e3b58ff" in name
     assert len(name) <= 100
+
+
+def test_thread_scope_overrides() -> None:
+    assert _thread_scope_label("none", "lu-zero") == "?????"
+    assert _thread_scope_label("howtohome", "lu-zero", thread_host_label="AMVARA") == (
+        "AMVARA"
+    )
+    assert _thread_scope_label(
+        "archify", "lu-zero", thread_host_label="SKILLs"
+    ) == "SKILLs"
+    assert _thread_scope_label("maestro", "lu-zero") == "lu-zero"
 
 
 def test_slug_strips_ca_persist_prefix() -> None:
@@ -80,6 +92,7 @@ def main() -> int:
     test_explicit_maestro_keeps_maestro()
     test_empty_or_secret_slug_falls_back_unbound()
     test_thread_name_shape()
+    test_thread_scope_overrides()
     test_slug_strips_ca_persist_prefix()
     print("OK thread_label")
     return 0

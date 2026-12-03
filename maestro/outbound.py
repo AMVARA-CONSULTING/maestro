@@ -33,6 +33,7 @@ _DOC_SUFFIXES = frozenset(
         ".red",
         ".zip",
         ".webm",
+        ".xlsx",
     }
 )
 _ALLOWED_SUFFIXES = _IMAGE_SUFFIXES | _DOC_SUFFIXES

@@ -133,7 +133,7 @@ from maestro.outbound import (
     purge_thread_outbound,
     thread_outbound_dir,
 )
-from maestro.persist_views import ResumeFailView, StopCaView
+from maestro.persist_views import QueuedJobView, ResumeFailView, StopCaView
 from maestro.redmine_notes import (
     RedmineConfig,
     RedmineNotesClient,
@@ -165,7 +165,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 **Quick start**
 1. `/list_projects` — hosts & projects · `/list_skills` — tools & skills
 2. `/ca_persist` `task` — open a work thread in **that guild's** Maestro home channel (or **@Maestro** from any listen guild channel)
-3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** on busy status). Chat without the ping stays human-only.
+3. In the thread, start each prompt with **@Maestro** (same session; queue if busy; **Stop** / **Run next** on busy; **Cancel** on each queued ack). Chat without the ping stays human-only.
 4. `/thread_end` — summary → parent channel, then thread deleted (`clean` modes below)
 5. `/doc_and_thread_end` — doc check resume, then `/thread_end` clean:Yes
 6. Idle **≥7d** (daily sweep on persisted last activity) → auto `/doc_and_thread_end` (stops if Cursor out of quota)
@@ -180,7 +180,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
 • `/debate` `[focus]` — **inside** persist thread only (slash; no NL): Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
 • `/schedule` — durable bot schedules (list/add/pause/resume/remove/run/next); UTC; restart-safe (#8524)
-• `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (home `/ca` uses the **Stop** button)
+• `/stop_ca` — **inside** thread: abort that resume + clear **its** queue (busy status: **Stop** = clear queue · **Run next** = keep queue; queued ack: **Cancel** one item)
 • Schedules: in-bot ticker (~60s) · `every`/`at`/`in`/`on` · actions `discord_post`/`redmine_note`/`script`/`thread_prompt` · dead thread deletes entry (no reopen)
 • `/thread_end` `[clean]` — **inside** thread: close session · `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent; delete only)
 • `/doc_and_thread_end` `[note]` — **inside** thread: Redmine doc/status check resume, then close like `/thread_end` clean:Yes (LLM summary, no Redmine close note)
@@ -849,7 +849,7 @@ class MaestroBot(discord.Client):
             "then this thread will close."
         )
         job = encode_doc_thread_end_job(note)
-        status, _pos = await self.thread_queues.enqueue(thread_id, job)
+        status, _pos, _job_id = await self.thread_queues.enqueue(thread_id, job)
         if status == "full":
             logger.warning(
                 "idle sweep queue full thread=%s — skip", thread_id
@@ -1032,7 +1032,7 @@ class MaestroBot(discord.Client):
             self.schedules.upsert(rec)
             prompt = build_thread_prompt(rec)
             job = encode_schedule_job(rec.id, prompt)
-            status, pos = await self.thread_queues.enqueue(tid, job)
+            status, pos, _job_id = await self.thread_queues.enqueue(tid, job)
             if status == "full":
                 rec.status = "active"
                 rec.running_since = None
@@ -2168,7 +2168,7 @@ class MaestroBot(discord.Client):
 
         @self.tree.command(
             name="stop_ca",
-            description="Stop this persist thread's running resume (queue cleared; thread kept)",
+            description="Stop this thread's resume and clear its queue (thread kept; use Run next to keep queue)",
         )
         async def stop_ca_cmd(interaction: discord.Interaction) -> None:
             await bot._run_stop_ca(interaction)
@@ -3328,7 +3328,9 @@ class MaestroBot(discord.Client):
             self._touch_thread_activity(thread.id)
             return thread
         self._touch_thread_activity(thread.id)
-        status, _pos = await self.thread_queues.enqueue(thread.id, first_text)
+        status, _pos, _job_id = await self.thread_queues.enqueue(
+            thread.id, first_text
+        )
         if status == "full":
             await thread.send("Could not enqueue first task (queue full).")
             self._touch_thread_activity(thread.id)
@@ -3362,7 +3364,7 @@ class MaestroBot(discord.Client):
             raise
         self._touch_thread_activity(ch.id)
         job = encode_debate_job(focus or "")
-        status, pos = await self.thread_queues.enqueue(ch.id, job)
+        status, pos, job_id = await self.thread_queues.enqueue(ch.id, job)
         if status == "started":
             await self._edit_interaction(
                 interaction,
@@ -3370,9 +3372,14 @@ class MaestroBot(discord.Client):
             )
             return
         if status == "queued":
+            view = (
+                QueuedJobView(self, ch.id, job_id) if job_id else None
+            )
             await self._edit_interaction(
                 interaction,
-                f"**Debate** · queued (#{pos}). Runs after the current turn.",
+                f"**Debate** · queued (#{pos}). Runs after the current turn. "
+                "**Cancel** removes only this item.",
+                view=view,
             )
             return
         await self._edit_interaction(
@@ -4358,18 +4365,26 @@ class MaestroBot(discord.Client):
             return "**Stopped** · one-shot `/ca` · killed in-flight run."
         return "**Stopped** · one-shot `/ca` · cancel requested (starting or already done)."
 
-    async def stop_persist_run(self, thread_id: int) -> str:
+    async def stop_persist_run(
+        self, thread_id: int, *, clear_queue: bool = True
+    ) -> str:
         """Stop the in-flight resume for one persist thread only.
 
-        Clears that thread's pending queue. Does not touch other threads or
-        root-channel one-shot `/ca` (those use the Stop button on their status).
+        clear_queue=True (Stop / `/stop_ca`): also drop pending FIFO items.
+        clear_queue=False (Run next): keep pending so the next item starts.
+        Does not touch other threads or root-channel one-shot `/ca`.
         Keeps the Discord thread and Cursor chat.
         """
         rec = self.sessions.get_active(thread_id)
         if rec is None:
             return "No active Maestro persist session for this thread."
 
-        was_busy, dropped = await self.thread_queues.drop_pending(thread_id)
+        dropped = 0
+        if clear_queue:
+            was_busy, dropped = await self.thread_queues.drop_pending(thread_id)
+        else:
+            was_busy = self.thread_queues.is_busy(thread_id)
+        pending_left = self.thread_queues.queue_len(thread_id)
         slot = self._thread_slots.get(thread_id)
         killed = False
         if slot is not None:
@@ -4384,20 +4399,57 @@ class MaestroBot(discord.Client):
                 "(other threads / root `/ca` are never affected)."
             )
 
-        bits = ["**Stopped** · this thread only"]
-        if killed or was_busy:
-            bits.append("killed in-flight resume")
-        if dropped:
-            bits.append(f"dropped queue ×{dropped}")
-        bits.append("Cursor chat kept · send a new prompt when ready")
+        if clear_queue:
+            bits = ["**Stopped** · this thread only"]
+            if killed or was_busy:
+                bits.append("killed in-flight resume")
+            if dropped:
+                bits.append(f"dropped queue ×{dropped}")
+            bits.append("Cursor chat kept · send a new prompt when ready")
+        else:
+            bits = ["**Run next** · this thread only"]
+            if killed or was_busy:
+                bits.append("killed in-flight resume")
+            if pending_left:
+                bits.append(f"queue kept · {pending_left} pending → next starts")
+            else:
+                bits.append("queue empty · idle after stop")
+            bits.append("Cursor chat kept")
         logger.info(
-            "stop_ca thread=%s busy=%s killed=%s dropped=%s",
+            "stop_ca thread=%s clear_queue=%s busy=%s killed=%s dropped=%s pending=%s",
             thread_id,
+            clear_queue,
             was_busy,
             killed,
             dropped,
+            pending_left,
         )
         return " · ".join(bits) + "."
+
+    async def cancel_queued_job(self, thread_id: int, job_id: str) -> str:
+        """Remove one pending FIFO item by id (does not stop the in-flight run)."""
+        rec = self.sessions.get_active(thread_id)
+        if rec is None:
+            return "No active Maestro persist session for this thread."
+        removed, remaining = await self.thread_queues.remove_job(
+            thread_id, job_id
+        )
+        logger.info(
+            "cancel_queued thread=%s job=%s removed=%s remaining=%s",
+            thread_id,
+            job_id,
+            removed,
+            remaining,
+        )
+        if removed:
+            return (
+                f"**Cancelled** · removed from queue · "
+                f"{remaining} pending left."
+            )
+        return (
+            "**Gone** · that job is not in the queue "
+            "(already running or already cancelled)."
+        )
 
     async def _run_stop_ca(self, interaction: discord.Interaction) -> None:
         if not self._is_allowed(interaction.user.id):
@@ -4411,7 +4463,7 @@ class MaestroBot(discord.Client):
                 ephemeral=True,
             )
             return
-        msg = await self.stop_persist_run(ch.id)
+        msg = await self.stop_persist_run(ch.id, clear_queue=True)
         await interaction.response.send_message(msg)
         # stop counts as activity; on_idle also touches after kill.
         self._touch_thread_activity(ch.id)
@@ -4497,7 +4549,7 @@ class MaestroBot(discord.Client):
             raise
         self._touch_thread_activity(ch.id)
         job = encode_doc_thread_end_job(note or "")
-        status, pos = await self.thread_queues.enqueue(ch.id, job)
+        status, pos, job_id = await self.thread_queues.enqueue(ch.id, job)
         if status == "started":
             await self._edit_interaction(
                 interaction,
@@ -4506,10 +4558,15 @@ class MaestroBot(discord.Client):
             )
             return
         if status == "queued":
+            view = (
+                QueuedJobView(self, ch.id, job_id) if job_id else None
+            )
             await self._edit_interaction(
                 interaction,
                 f"**Doc + thread_end** · queued (#{pos}). "
-                "Runs after the current turn, then closes clean:Yes.",
+                "Runs after the current turn, then closes clean:Yes. "
+                "**Cancel** removes only this item.",
+                view=view,
             )
             return
         await self._edit_interaction(
@@ -4569,16 +4626,24 @@ class MaestroBot(discord.Client):
                 self._track_mentioned_issues(message.channel.id, text)
                 self._touch_thread_activity(message.channel.id)
                 # Debate is slash-only (`/debate`). NL never enqueues a debate job.
-                status, pos = await self.thread_queues.enqueue(
+                status, pos, job_id = await self.thread_queues.enqueue(
                     message.channel.id, text
                 )
                 if status == "started":
                     return
                 if status == "queued":
+                    view = (
+                        QueuedJobView(self, message.channel.id, job_id)
+                        if job_id
+                        else None
+                    )
                     try:
                         await message.reply(
-                            f"**Busy** · queued (#{pos}). Will run after the current resume.",
+                            f"**Busy** · queued (#{pos}). "
+                            "Will run after the current resume. "
+                            "**Cancel** removes only this item.",
                             mention_author=False,
+                            view=view,
                         )
                     except discord.HTTPException:
                         pass

@@ -66,7 +66,7 @@ Same thread: read a log here, execute there, return one answer.
 | `/ca` | One-shot cursor-agent (always Auto) |
 | `/ca_persist` | Thread + resumable Cursor / agent-local chat |
 | `/ca_model` | Inside persist thread: set model (`[Cursor]` / `[Ollama]`) |
-| `/stop_ca` | Stop this thread's run + clear its queue |
+| `/stop_ca` | Stop this thread's run + clear its queue (busy: **Stop** / **Run next**; queued ack: **Cancel**) |
 | `/thread_end` `[clean]` | Close session + delete thread. `clean`: **No** (full) · **Yes** (no Redmine) · **Super** (no Redmine, no LLM; reference only) · **Ultra** (silent) |
 | `/doc_and_thread_end` `[note]` | Persist thread only: English Redmine doc/status check resume, then close like `/thread_end` clean:Yes |
 | *(idle TTL)* | Daily restart-safe sweep → `/doc_and_thread_end` for threads idle **≥7d** (stops if Cursor out of quota; config / `MAESTRO_THREAD_IDLE_TTL_DAYS`; `0` = off) |

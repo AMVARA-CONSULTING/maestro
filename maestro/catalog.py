@@ -116,13 +116,39 @@ class CatalogIndex:
                 n = name.casefold().strip()
                 if len(n) < 2:
                     continue
-                if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", blob):
+                if alias_name_hit(n, blob):
                     local_bonus = 1 if p.is_local_to(self.local_host) else 0
                     candidates.append((len(n), local_bonus, p))
         if not candidates:
             return None
         candidates.sort(key=lambda t: (t[0], t[1]), reverse=True)
         return candidates[0][2]
+
+
+def alias_name_hit(name: str, blob: str) -> bool:
+    """True when ``name`` appears as its own token in ``blob``.
+
+    Domain aliases (contain ``.``) must not match a suffix inside a longer
+    hostname (``amvara.de`` must not hit inside ``redmine.amvara.de``).
+
+    Path segments: reject when the match is preceded by ``/`` so short aliases
+    like ``home`` do not bind from Unix paths (``/home/amvara/...``).
+    """
+    n = (name or "").casefold().strip()
+    if len(n) < 2:
+        return False
+    if "." in n:
+        return bool(
+            re.search(
+                rf"(?<![\w-])(?<![a-z0-9]\.){re.escape(n)}(?![\w-])",
+                blob,
+            )
+        )
+    for m in re.finditer(rf"(?<![\w-]){re.escape(n)}(?![\w-])", blob):
+        if m.start() > 0 and blob[m.start() - 1] == "/":
+            continue
+        return True
+    return False
 
 
 def _parse_autoagents(raw: object) -> AutoagentsInfo | None:

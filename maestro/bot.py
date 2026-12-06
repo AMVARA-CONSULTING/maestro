@@ -107,6 +107,8 @@ from maestro.laya import (
     LayaClient,
     _project_text_match_score,
     candidates_for_text,
+    host_hint_from_text,
+    host_ops_project_hint,
     redmine_ticket_project_hint,
     strong_text_project_match,
 )
@@ -1823,7 +1825,10 @@ class MaestroBot(discord.Client):
             text_hit = strong_text_project_match(cands, text)
             # Ticket/#NNNN → redmine only when no other catalog project is named.
             ticket_hit = redmine_ticket_project_hint(cands, text)
-            force_hit = text_hit or ticket_hit
+            ops_hit = host_ops_project_hint(self.catalog, text)
+            # Alias/ticket beat ops-desk heuristic; ops beats bare text resolve.
+            force_hit = text_hit or ticket_hit or ops_hit
+            host_hint = host_hint_from_text(text)
             ans = await self.laya.catalog_project(
                 text,
                 cands,
@@ -1836,7 +1841,11 @@ class MaestroBot(discord.Client):
                         why = (
                             "alias fuerte"
                             if text_hit is not None
-                            else "ticket→redmine"
+                            else (
+                                "ticket→redmine"
+                                if ticket_hit is not None
+                                else "host-ops alert"
+                            )
                         )
                         logger.info(
                             "laya catalog_project unbound → %s id=%s",
@@ -1868,16 +1877,29 @@ class MaestroBot(discord.Client):
                         if text_hit is not None:
                             hit_s = _project_text_match_score(text_hit, blob)
                             should_override = hit_s >= 100 and laya_s < 50
-                        else:
-                            # ticket_hit only
+                        elif ticket_hit is not None:
                             should_override = laya_s < 50
+                        else:
+                            # ops_hit only: override sticky/unrelated picks off-host
+                            should_override = (
+                                host_hint is not None
+                                and project.host.casefold() != host_hint
+                            ) or laya_s < 50
                         if should_override:
                             logger.info(
                                 "laya catalog_project override id=%s→%s "
                                 "(force=%s laya_score=%s conf=%.3f)",
                                 project.id,
                                 force_hit.id,
-                                "alias" if text_hit is not None else "ticket",
+                                (
+                                    "alias"
+                                    if text_hit is not None
+                                    else (
+                                        "ticket"
+                                        if ticket_hit is not None
+                                        else "host-ops"
+                                    )
+                                ),
                                 laya_s,
                                 ans.confidence,
                             )
@@ -1885,7 +1907,11 @@ class MaestroBot(discord.Client):
                                 why = (
                                     "alias fuerte"
                                     if text_hit is not None
-                                    else "ticket→redmine"
+                                    else (
+                                        "ticket→redmine"
+                                        if ticket_hit is not None
+                                        else "host-ops alert"
+                                    )
                                 )
                                 await notify(
                                     f"Laya `{project.id}` → {why} "
@@ -1915,12 +1941,38 @@ class MaestroBot(discord.Client):
                     ans.choice,
                     ans.confidence,
                 )
+                # Prefer deterministic force (alias / ticket / host-ops alert)
+                # over a low-confidence Laya pick.
                 if force_hit is not None:
                     logger.info(
                         "laya catalog_project fail-open → force id=%s",
                         force_hit.id,
                     )
                     return self._workspace_for_project(force_hit)
+                # Near-miss: keep Laya's choice when it names a project on the
+                # hinted host (e.g. redmine@amvara3 at 0.448 < 0.450).
+                soft = (ans.choice or "").strip()
+                if soft and soft.casefold() not in {LAYA_UNBOUND, "unbound"}:
+                    soft_proj = self.catalog.get(soft)
+                    if (
+                        soft_proj is not None
+                        and host_hint is not None
+                        and soft_proj.host.casefold() == host_hint
+                    ):
+                        logger.info(
+                            "laya catalog_project soft-accept id=%s host=%s "
+                            "conf=%.3f (host hint)",
+                            soft_proj.id,
+                            soft_proj.host,
+                            ans.confidence,
+                        )
+                        if notify is not None:
+                            await notify(
+                                f"Laya soft-accept `{soft_proj.id}` "
+                                f"(`{soft_proj.host}`) "
+                                f"({_laya_score(ans.confidence)}; under bar)"
+                            )
+                        return self._workspace_for_project(soft_proj)
         return self._resolve_workspace(text)
 
     def _register_commands(self) -> None:

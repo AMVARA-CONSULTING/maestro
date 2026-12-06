@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from maestro.catalog import CatalogIndex, ProjectEntry
+from maestro.catalog import CatalogIndex, ProjectEntry, alias_name_hit
 from maestro.sanitize import sanitize_for_discord
 
 logger = logging.getLogger(__name__)
@@ -426,28 +426,14 @@ def text_has_redmine_ticket_ref(text: str) -> bool:
 
 
 def _alias_name_hit(name: str, blob: str) -> bool:
-    """True when ``name`` appears as its own token in ``blob``.
-
-    Domain aliases (contain ``.``) must not match a suffix inside a longer
-    hostname (``amvara.de`` must not hit inside ``redmine.amvara.de``).
-    """
-    n = (name or "").casefold().strip()
-    if len(n) < 2:
-        return False
-    if "." in n:
-        return bool(
-            re.search(
-                rf"(?<![\w-])(?<![a-z0-9]\.){re.escape(n)}(?![\w-])",
-                blob,
-            )
-        )
-    return bool(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", blob))
+    """Compat wrapper → :func:`maestro.catalog.alias_name_hit`."""
+    return alias_name_hit(name, blob)
 
 
 def _project_named_in_text(project: ProjectEntry, blob: str) -> bool:
     """Id/alias name hit only (ignores summary-domain soft scores)."""
     for name in (project.id, *project.aliases):
-        if _alias_name_hit(name, blob):
+        if alias_name_hit(name, blob):
             return True
     return False
 
@@ -594,7 +580,7 @@ def _project_text_match_score(project: ProjectEntry, blob: str) -> int:
         n = (name or "").casefold().strip()
         if len(n) < 2:
             continue
-        if re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", blob):
+        if alias_name_hit(n, blob):
             score = max(score, 100 + len(n))
     # Path / summary domains (e.g. /var/www/ldeluipy.es, helio3.ldeluipy.es).
     for field in (str(project.path or ""), project.summary or ""):
@@ -607,6 +593,39 @@ def _project_text_match_score(project: ProjectEntry, blob: str) -> int:
     if project.id == "redmine" and text_has_redmine_ticket_ref(blob):
         score = max(score, 90)
     return score
+
+
+_HOST_OPS_ALERT_RE = re.compile(
+    r"(?:"
+    r"\bjournal\b|\bdisk\b|\bcpu\b|\bram\b|"
+    r"monitor-alert|status\s+checker|err\+|disk\s*alert|"
+    r"test-monitor-alert"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def host_hint_from_text(text: str) -> str | None:
+    """Return catalog host slug when the operator names amvaraN / lu-*."""
+    m = _HOST_HINT_RE.search(text or "")
+    return m.group(1).casefold() if m else None
+
+
+def host_ops_project_hint(
+    catalog: CatalogIndex, text: str
+) -> ProjectEntry | None:
+    """Prefer ``<host>-ops`` for host health / journal-style alerts.
+
+    When the text names a catalog host and looks like a Status Checker /
+    journal/disk alert, bind that host's ops desk instead of falling through
+    to unrelated aliases (e.g. howtohome via ``/home/...``).
+    """
+    host = host_hint_from_text(text)
+    if not host:
+        return None
+    if not _HOST_OPS_ALERT_RE.search(text or ""):
+        return None
+    return catalog.get(f"{host}-ops")
 
 
 def candidates_for_text(

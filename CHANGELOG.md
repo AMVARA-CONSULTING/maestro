@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.24] - 2026-12-07
+
+- Discord delivery UX: Busy/status edit becomes a short **Done** line with elapsed + cursor stamp; the agent reply is always a **new** message (chunked as before). No operator @mention on that reply.
+
 ## [0.6.23] - 2026-12-06
 
 - Catalog bind guards: alias hits ignore path segments (`home` no longer matches `/home/…`); host journal/disk alerts prefer `<host>-ops`; Laya fail-open soft-accepts an under-bar choice on the hinted host after force hits.

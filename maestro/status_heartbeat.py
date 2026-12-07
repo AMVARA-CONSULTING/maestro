@@ -39,8 +39,9 @@ class StatusHeartbeat:
     the final status (fixes a race where an in-flight ``still running`` edit
     landed after the agent reply).
 
-    Prefer ``publish_final()`` for the agent reply so the final edit runs under
-    the same lock after heartbeat drain + a short settle.
+    Prefer ``publish_final()`` so the Done stamp (and any follow-up sends) runs
+    under the same lock after heartbeat drain + a short settle. Agent reply text
+    should be a **new** Discord message; the Busy edit becomes a short Done line.
     """
 
     def __init__(
@@ -65,9 +66,16 @@ class StatusHeartbeat:
         self._edit_lock = asyncio.Lock()
         self._generation = 0
 
+    @property
+    def elapsed_seconds(self) -> float:
+        return max(0.0, time.monotonic() - self._started)
+
+    def elapsed_label(self) -> str:
+        return format_elapsed(self.elapsed_seconds)
+
     def _line(self) -> str:
         frame = _FRAMES[self._tick % len(_FRAMES)]
-        elapsed = format_elapsed(time.monotonic() - self._started)
+        elapsed = self.elapsed_label()
         return (
             f"{self.headline}\n"
             f"{frame} **{self.detail}** · `{elapsed}` elapsed · still running…"
@@ -147,8 +155,9 @@ class StatusHeartbeat:
     async def publish_final(self, publish: FinalPublish) -> bool:
         """Stop heartbeat, settle, then run ``publish`` under the edit lock.
 
-        Keeps the same status message (queue order) while preventing a late
-        ``still running`` edit from racing the agent reply.
+        Callers typically edit Busy → short Done (elapsed + stamp) and send the
+        agent reply as new channel message(s). Lock + settle prevent a late
+        ``still running`` edit from racing the Done stamp.
 
         # revisar: confirm settle+lock cures delivered=True / stuck spinner case
         """

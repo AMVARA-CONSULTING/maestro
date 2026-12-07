@@ -2641,6 +2641,11 @@ class MaestroBot(discord.Client):
         # Operator messages are tracked separately when they arrive.
 
         ask_tag = " · ask" if ask_mode else ""
+        stamp = cursor_session_stamp(result.session_id) or "-"
+        done_line = (
+            f"**Done** · `{beat.elapsed_label()}` · `{resolved.label}`{ask_tag} · "
+            f"`{project_id}` · stamp `{stamp}` · exit {result.exit_code}"
+        )
         header = (
             f"**Maestro /{mode}** · `{self.settings.local_host}` · `{project_id}` · "
             f"{runner} · `{resolved.label}`{ask_tag} · chat `{result.session_id}` · "
@@ -2650,14 +2655,18 @@ class MaestroBot(discord.Client):
         parts = chunk_discord(body)
 
         async def _publish_final() -> bool:
-            return bool(await set_status(parts[0], reliable=True))
-
-        # revisar: publish_final (settle+lock) vs always-new-message delivery
-        delivered = await beat.publish_final(_publish_final)
-        if delivered:
-            for part in parts[1:]:
+            # Busy/status message → short Done (elapsed + stamp). Reply always
+            # goes out as new message(s); never leave the answer only on an edit.
+            # No @mention / ping of the operator.
+            status_ok = bool(await set_status(done_line, reliable=True))
+            if not parts:
+                return status_ok
+            for part in parts:
                 await send_extra(part[:_DISCORD_MSG_MAX])
-        else:
+            return True
+
+        delivered = await beat.publish_final(_publish_final)
+        if not delivered:
             logger.error(
                 "/ca reply not delivered source=%s project=%s chat=%s",
                 source,

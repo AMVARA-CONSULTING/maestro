@@ -136,7 +136,12 @@ Subject: `[AMVARA] …` (or `[CMDIP]` / fitting tag). Body:
 ### Children
 
 - One child per host in the roll-up (including no-action hosts).
-- Optional extra child for a separate fleet audit (e.g. CMDIP `#8496`).
+- CMDIP / Cognos host audits: create under Redmine project **`dip-re`**
+  (catalog `howtocmdip` → `redmine_project_identifier`), **not** under
+  `amvara_internal`. Link to an Amvara fleet parent if needed. Never book
+  hours as MaestroBot on `dip-re` tickets.
+- Optional extra child for a separate fleet audit (prefer a `dip-re` ticket;
+  do not repeat the `#8496` `amvara_internal` mistake).
 - Subject: `[AMVARA] <topic> <host> <verb>` (`apt 8.4.28`, `wait Ubuntu USN`,
   `no PHP action`, `rebuild site images`).
 - Child body:

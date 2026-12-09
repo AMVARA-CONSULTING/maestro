@@ -98,6 +98,8 @@ FROM issues i WHERE i.id = <issue_id>;
 - **Authorized exception** to the usual Redmine “SELECT only” SQL policy:
   Weekly may `INSERT` **Yoel** `time_entries` after Luipy confirms. Never
   `UPDATE`/`DELETE` other users' rows. Never schema changes.
+- **Never** book hours as **MaestroBot** / Maestro login. Weekly is Yoel only.
+  Do not invent MaestroBot `time_entries` on billed CMDIP (`dip-re`) tickets.
 
 ## Proposal format (Discord-safe)
 

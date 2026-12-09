@@ -43,6 +43,9 @@ When MaestroBot (or an agent via API) **creates** a new Redmine issue, the **sub
 * Examples: `[AMVARA] foo`, `[KM0] bar`.
 * Choose the tag from the real project / customer / product (catalog, client, or Luipy wording). Other tags OK when they fit (`[Trucklog]`, `[Genesis]`, …).
 * **Never** create an issue whose subject lacks the leading `[…]` prefix.
+* When the bound catalog entry sets `redmine_project_identifier`, create the
+  issue in **that** Redmine project (CMDIP → `dip-re`). Never park billed
+  customer work in `amvara_internal`.
 * Updating journals on existing issues does not rewrite the subject unless Luipy asks.
 
 See also `contexts/redmine/CONTEXT.md` → New ticket subject.
@@ -67,16 +70,34 @@ Ultron reference (behavior only): `amvara4:/root/Repos/ultron-redmine/ultron/red
 - **Writes (notes/tickets):** always API as MaestroBot.
 - **Hard / exact text search** (journals, precise subject): read-only SQL on amvara3 `redmine7_postgres` when API search is weak or slow. **SELECT only.** See `contexts/redmine/CONTEXT.md` → Lookup policy.
 
-## Catalog field
+## Catalog fields
 
 In `catalog/hosts/<host>.json` projects:
 
 ```json
-"redmine_doc_issue_id": 7530
+"redmine_doc_issue_id": 7530,
+"redmine_project_identifier": "dip-re"
 ```
 
-- Shown in `/list_projects` as `RM#7530`.
-- Injected into persist session context when the project is bound.
+- `redmine_doc_issue_id`: hub ticket. Shown in `/list_projects` as `RM#7530`.
+- `redmine_project_identifier`: Redmine project *identifier* for **new** issues
+  (example: CMDIP / `howtocmdip` → `dip-re` / `93_DIP-RE`).
+- Both are injected into persist session context when the project is bound.
+
+### Billed customer projects (hard)
+
+When `redmine_project_identifier` is set (CMDIP → `dip-re`):
+
+1. **Create** new work tickets in that Redmine project only.
+2. **Never** create that customer work under `amvara_internal` (not billed).
+3. Subject `[TAG]` is not the billing project; the API `project_id` /
+   identifier is.
+4. **Never** add Redmine **time entries / hours as MaestroBot** (user id 86)
+   or any Maestro login on tickets in that project. Journals/notes only.
+5. Do not use MaestroBot time API / SQL `INSERT` into `time_entries` for those
+   tickets. Yoel weekly booking is a separate skill and still needs Luipy
+   confirm; it is not "hours as Maestro".
+
 
 ### Close-note target (exactly ONE)
 
@@ -112,10 +133,11 @@ Known hubs:
 | `km0-web` | `7529` |
 | `km0-mail` | `7605` |
 | `km0-sso` | `8249` |
+| `sunday-updates` | `8555` |
 | KM0 fallback | `7594` |
 | Global orphan / Lost & Found | `8077` |
 
-KM0 family without a specific `redmine_doc_issue_id` (`km0-auth`, `sunday-updates`, …) uses **#7594** for close notes. `km0-sso` uses **#8249**.
+KM0 family without a specific `redmine_doc_issue_id` (`km0-auth`, …) uses **#7594** for close notes. `km0-sso` uses **#8249**. `sunday-updates` uses **#8555**.
 
 If a non-KM0 project has no `redmine_doc_issue_id`, ask Luipy before inventing one (close notes still fall back to one primary mention, else `#8077`).
 
@@ -168,6 +190,8 @@ Keep the body short. Prefer lists and `pre.` / `@code@` over long prose.
 - Screenshots / screen captures (do not attach or inject by default).
 - File attachments (full logs, zips, dumps). Prefer a pasted excerpt.
 - Estimation, due date, or other planning fields on the issue.
+- Time entries / hours as MaestroBot (especially on billed projects such as
+  `dip-re` / CMDIP).
 - Secrets or sensitive end-user data.
 - Markdown (`**bold**`, `#` headings, fences, `[text](url)`).
 
@@ -246,7 +270,7 @@ Never `Session update · none`.
 | Emphasis | `_italic_` | `*italic*` as MD |
 | Inline code | `@code@` | `` `code` `` |
 | Link | `"label":url` | `[label](url)` |
-| Issue ref | `#8066` or `"#8066":https://redmine.amvara.de/issues/8066` | `[#8066](https://…)` |
+| Issue ref | `@#8066@` or `#8066` or `"#8066":https://redmine.amvara.de/issues/8066` | `#@8066@` / `[#8066](https://…)` |
 | Heading | `h3. Title` | `# Title` / `## Title` |
 | Bullet list | `* item` (start of line) | `- item` as MD list |
 | Numbered | `# item` | `1. item` |

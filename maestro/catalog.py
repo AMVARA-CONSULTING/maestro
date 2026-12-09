@@ -36,6 +36,10 @@ class ProjectEntry:
     autoagents: AutoagentsInfo | None = None
     #: Hub / documentation Redmine issue for this catalog project (MaestroBot notes).
     redmine_doc_issue_id: int | None = None
+    #: Redmine project *identifier* for new issues (e.g. ``dip-re`` for CMDIP).
+    #: When set, agents must create work tickets in that project — never
+    #: ``amvara_internal`` for billed customer work.
+    redmine_project_identifier: str | None = None
     #: Optional middle segment for Discord persist thread titles
     #: (``label · <this> · stamp``). Does not change SSH/catalog host.
     thread_host_label: str | None = None
@@ -187,6 +191,18 @@ def _parse_thread_host_label(raw: object) -> str | None:
     return s or None
 
 
+def _parse_redmine_project_identifier(raw: object) -> str | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip().casefold()
+    if not s:
+        return None
+    # Redmine identifiers: letters, digits, underscore, hyphen.
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_\-]{0,99}", s):
+        return None
+    return s
+
+
 def load_host_catalog(catalog_dir: Path, host: str) -> HostCatalog:
     path = catalog_dir / "hosts" / f"{host}.json"
     if not path.is_file():
@@ -220,6 +236,9 @@ def load_host_catalog(catalog_dir: Path, host: str) -> HostCatalog:
                 autoagents=_parse_autoagents(item.get("autoagents")),
                 redmine_doc_issue_id=_parse_redmine_doc_issue_id(
                     item.get("redmine_doc_issue_id")
+                ),
+                redmine_project_identifier=_parse_redmine_project_identifier(
+                    item.get("redmine_project_identifier")
                 ),
                 thread_host_label=_parse_thread_host_label(
                     item.get("thread_host_label")
@@ -306,7 +325,12 @@ def format_list_projects(index: CatalogIndex, *, host_filter: str | None = None)
                 if p.redmine_doc_issue_id is not None
                 else ""
             )
-            lines.append(f"• `{p.id}`{aa}{rm} — {p.summary}")
+            rproj = (
+                f" · `{p.redmine_project_identifier}`"
+                if p.redmine_project_identifier
+                else ""
+            )
+            lines.append(f"• `{p.id}`{aa}{rm}{rproj} — {p.summary}")
             lines.append(f"  `{p.path}`")
             if p.autoagents is not None:
                 lines.append(f"  loop `{p.autoagents.loop_path(p.path)}`")

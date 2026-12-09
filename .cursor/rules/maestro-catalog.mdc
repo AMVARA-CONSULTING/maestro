@@ -39,12 +39,15 @@ Update the matching `CONTEXT.md` (or create it) in the same change. Sync `/help`
 Optional per-project field in `catalog/hosts/<host>.json`:
 
 ```json
-"redmine_doc_issue_id": 7530
+"redmine_doc_issue_id": 7530,
+"redmine_project_identifier": "dip-re"
 ```
 
-- Appears in `/list_projects` as `RM#7530`.
+- `redmine_doc_issue_id` appears in `/list_projects` as `RM#7530`.
+- `redmine_project_identifier` (optional) is the Redmine project for **new** issues; shown as `` `dip-re` `` in `/list_projects` when set. CMDIP → `dip-re` (billed). Never create that work under `amvara_internal`.
 - Injected into persist `/ca` session context.
 - Used by MaestroBot close notes on `/thread_end` (plus any `#issue` ids mentioned in the thread).
+- Never add MaestroBot time entries / hours on billed identifier projects.
 - Skill: `.cursor/skills/redmine-notes/SKILL.md`.
 
 ## Persist thread title scope

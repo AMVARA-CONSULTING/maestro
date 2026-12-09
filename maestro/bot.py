@@ -1674,6 +1674,19 @@ class MaestroBot(discord.Client):
                             "Skill: `/root/bots/maestro/.cursor/skills/redmine-notes/SKILL.md`.",
                         ]
                     )
+            rproj = (project.redmine_project_identifier or "").strip()
+            if rproj:
+                parts.extend(
+                    [
+                        f"Catalog Redmine create project: `{rproj}` "
+                        "(use this Redmine project *identifier* when creating new issues "
+                        "for this catalog binding).",
+                        f"Hard rule: create billed/customer work tickets under `{rproj}` — "
+                        "never under `amvara_internal` (internal tickets are not billed).",
+                        "Hard rule: never add Redmine time entries / hours as MaestroBot "
+                        f"(or any Maestro login) on tickets in `{rproj}` / this binding.",
+                    ]
+                )
             if not local:
                 parts.append(
                     f"Operate with `ssh {project.ssh_alias} '…'` targeting `{project.path}`. "

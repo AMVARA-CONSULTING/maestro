@@ -19,7 +19,7 @@ description: >-
 | SSH helper | `scripts/cmdip_ssh.sh` |
 | Health | `scripts/cmdip_healthcheck.sh` |
 | Bridge recover | `scripts/cmdip_bridge_recover.sh` |
-| Redmine | `#8421` (parent `#8066`) |
+| Redmine hub | `#8421` in project `dip-re` (`93_DIP-RE`) |
 
 ## Access path
 
@@ -68,4 +68,19 @@ Password: `source` `/root/howtocmdip/.env` inside the helper only. Never print `
 2. Run healthcheck if connectivity is unclear.
 3. Use `cmdip_ssh.sh` for remote inspect.
 4. Stop before any write/restart on CMDIP; require confirmation.
-5. Durable trail → Redmine `#8421` (ASD-STE100 Textile collapse) when material.
+5. Durable trail → Redmine `#8421` or a **new** ticket under project `dip-re`
+   (ASD-STE100 Textile collapse) when material.
+
+## Redmine billing (hard)
+
+CMDIP / Cognos customer work is **billed** on Redmine project **`dip-re`**
+(`93_DIP-RE`). Catalog field: `redmine_project_identifier: "dip-re"`.
+
+* Create new CMDIP work tickets in **`dip-re` only**. Never in
+  `amvara_internal` (those are not billed).
+* Hub / docs notes: `#8421` (already on `dip-re`).
+* Subject tag may be `[CMDIP]` or `[AMVARA]`; the **Redmine project** must
+  still be `dip-re`.
+* **Never** add time entries / hours as **MaestroBot** (or any Maestro login)
+  on `dip-re` / CMDIP tickets. Journals only. Human billing hours are out of
+  scope for MaestroBot.

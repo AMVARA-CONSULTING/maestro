@@ -8,8 +8,9 @@ alwaysApply: true
 ## Catalog
 
 - Optional per-project field: `redmine_doc_issue_id` in `catalog/hosts/<host>.json`.
-- Hub tickets: `maestro` → `#8066`, `opencloud` → `#7530`, `km0-web` → `#7529`, `km0-mail` → `#7605`, `km0-sso` → `#8249`.
-- KM0 fallback when unsure / no per-project ticket: **`#7594`** (family: `km0-web`, `km0-mail`, `km0-auth`, `km0-sso`, `opencloud`, `sunday-updates`).
+- Optional per-project field: `redmine_project_identifier` (Redmine create target; CMDIP / `howtocmdip` → `dip-re`). Never create billed CMDIP work under `amvara_internal`. Never add time entries / hours as MaestroBot on those tickets.
+- Hub tickets: `maestro` → `#8066`, `opencloud` → `#7530`, `km0-web` → `#7529`, `km0-mail` → `#7605`, `km0-sso` → `#8249`, `sunday-updates` → `#8555`.
+- KM0 fallback when unsure / no per-project ticket: **`#7594`** (family: `km0-web`, `km0-mail`, `km0-auth`, `km0-sso`, `opencloud`; `sunday-updates` has its own hub `#8555`).
 - **Maestro product** (bot, skills, rules, `redmine-notes`) → always **`#8066`**, even if the Discord session is bound to another project. Never send those to L&F.
 - Close-note fallbacks after hub/mention: project `none` or Maestro-product session → **`#8066`**; true orphans → **`#8077`** (`REDMINE_DEFAULT_ISSUE_ID`).
 - `/list_projects` shows `RM#…` when set.
@@ -45,5 +46,6 @@ alwaysApply: true
 4. Wrap in `{{collapse(Title · Project · cursor-stamp)}}` (mandatory; do not break collapse).
 5. The third title field is the **first 8 hex chars** of the Cursor chat UUID (`cursor_chat_id`), **not** the Redmine issue number and **not** the Discord thread `HHMM`.
 6. Images (only if Luipy asks): always `!{width:50%}…!` (never full-width Textile images).
+7. Ticket numbers in description/notes: write `@#8531@` (or bare `#8531`); never `#@8531@`.
 
 Ultron is the API behavior reference. Do not copy Ultron secrets.

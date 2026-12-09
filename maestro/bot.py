@@ -844,7 +844,13 @@ class MaestroBot(discord.Client):
                 )
         if not hasattr(self, "_doc_end_outcomes"):
             self._doc_end_outcomes: dict[int, str] = {}
+        if not hasattr(self, "_doc_end_close_labels"):
+            self._doc_end_close_labels: dict[int, str] = {}
         self._doc_end_outcomes.pop(thread_id, None)
+        # Home-channel header after delete; thread-local Idle TTL notice is lost.
+        self._doc_end_close_labels[thread_id] = (
+            f"Session closed (idle TTL · {days}d)"
+        )
         note = (
             f"Idle TTL auto-close after {days}d with no activity. "
             "Finish Redmine documentation / Solved status if needed, "
@@ -853,6 +859,7 @@ class MaestroBot(discord.Client):
         job = encode_doc_thread_end_job(note)
         status, _pos, _job_id = await self.thread_queues.enqueue(thread_id, job)
         if status == "full":
+            self._doc_end_close_labels.pop(thread_id, None)
             logger.warning(
                 "idle sweep queue full thread=%s — skip", thread_id
             )
@@ -862,9 +869,14 @@ class MaestroBot(discord.Client):
             await asyncio.sleep(1.0)
         outcome = self._doc_end_outcomes.pop(thread_id, None)
         if outcome == "quota":
+            # Thread stays open; drop pending TTL home label.
+            if hasattr(self, "_doc_end_close_labels"):
+                self._doc_end_close_labels.pop(thread_id, None)
             return "quota"
         if self.sessions.get_active(thread_id) is None:
             return "closed"
+        if hasattr(self, "_doc_end_close_labels"):
+            self._doc_end_close_labels.pop(thread_id, None)
         logger.warning(
             "idle sweep doc_and_thread_end did not close thread=%s "
             "outcome=%s",
@@ -4080,10 +4092,14 @@ class MaestroBot(discord.Client):
                 self._doc_end_outcomes = {}
             if doc_end_quota:
                 self._doc_end_outcomes[thread_id] = "quota"
+                if hasattr(self, "_doc_end_close_labels"):
+                    self._doc_end_close_labels.pop(thread_id, None)
             elif doc_end_ok:
                 self._doc_end_outcomes[thread_id] = "ok"
             else:
                 self._doc_end_outcomes[thread_id] = "failed"
+                if hasattr(self, "_doc_end_close_labels"):
+                    self._doc_end_close_labels.pop(thread_id, None)
 
         if is_doc_end and doc_end_ok:
             try:
@@ -4092,13 +4108,18 @@ class MaestroBot(discord.Client):
                 )
             except discord.HTTPException:
                 pass
+            close_label = "Session closed (doc + thread_end)"
+            if hasattr(self, "_doc_end_close_labels"):
+                close_label = self._doc_end_close_labels.pop(
+                    thread_id, close_label
+                )
             await self.end_persist_thread(
                 thread_id,
                 notify_channel=None,
                 summarize=True,
                 post_redmine=False,
                 use_llm=True,
-                close_label="Session closed (doc + thread_end)",
+                close_label=close_label,
                 cancel_queue_worker=False,
             )
 

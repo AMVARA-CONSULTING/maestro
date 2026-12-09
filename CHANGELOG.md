@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.26] - 2026-12-09
+
+- Idle TTL home-channel close label restored: after `/doc_and_thread_end` the parent post uses `Session closed (idle TTL · Nd)` instead of the generic doc+thread_end header.
+
 ## [0.6.25] - 2026-12-09
 
 - Catalog `redmine_project_identifier` (CMDIP `howtocmdip` → `dip-re`): new billed tickets must not land in `amvara_internal`; session inject + skills forbid MaestroBot time entries on those tickets.

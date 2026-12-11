@@ -72,9 +72,13 @@ def test_thread_name_shape() -> None:
 
 def test_thread_scope_overrides() -> None:
     assert _thread_scope_label("none", "lu-zero") == "?????"
-    assert _thread_scope_label("howtohome", "lu-zero", thread_host_label="AMVARA") == (
-        "AMVARA"
-    )
+    assert _thread_scope_label("howtohome", "lu-zero") == "lu-zero"
+    assert _thread_scope_label(
+        "howtohome", "lu-zero", thread_host_label="lu-zero"
+    ) == "lu-zero"
+    assert _thread_scope_label(
+        "howtocmdip", "lu-zero", thread_host_label="AMVARA"
+    ) == "AMVARA"
     assert _thread_scope_label(
         "archify", "lu-zero", thread_host_label="SKILLs"
     ) == "SKILLs"

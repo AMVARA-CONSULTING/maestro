@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.27] - 2026-12-11
+
+- Persist thread scope for `howtohome`: display middle segment is `lu-zero` (Luipy home), not `AMVARA`. Catalog `thread_host_label` + built-in default aligned.
+
 ## [0.6.26] - 2026-12-09
 
 - Idle TTL home-channel close label restored: after `/doc_and_thread_end` the parent post uses `Session closed (idle TTL · Nd)` instead of the generic doc+thread_end header.

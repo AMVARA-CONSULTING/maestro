@@ -692,7 +692,7 @@ _UNBOUND_THREAD_SCOPE = "?????"
 # Built-in display scopes when catalog omits thread_host_label (hosts JSON is
 # gitignored on this fleet). Catalog field always wins when set.
 _DEFAULT_THREAD_HOST_LABELS: dict[str, str] = {
-    "howtohome": "AMVARA",
+    "howtohome": "lu-zero",
     "howtocmdip": "AMVARA",
     "fleet-cve": "AMVARA",
     "archify": "SKILLs",

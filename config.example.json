@@ -38,5 +38,11 @@
   "host": {
     "name": "example-host",
     "description": "Primary host where Maestro runs."
+  },
+  "vema": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 8765,
+    "owner_id": 0
   }
 }

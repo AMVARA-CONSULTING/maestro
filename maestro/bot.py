@@ -156,6 +156,13 @@ from maestro.sessions import SessionRecord, SessionStore
 from maestro.settings import Settings
 from maestro.status_heartbeat import StatusHeartbeat, status_looks_stuck
 from maestro.thread_queue import ThreadQueueManager
+from maestro.vema.auth import VemaAuth
+from maestro.vema.events import EventLog
+from maestro.vema.gateway import RequestGateway
+from maestro.vema.http_server import VemaBindError, VemaHttpServer
+from maestro.vema.ledger import RequestLedger
+from maestro.vema.lifecycle import CallableLifecycle, LifecycleResult
+from maestro.vema.session_query import opaque_session_ref
 
 logger = logging.getLogger("maestro")
 chat_log = logging.getLogger("maestro.chat")
@@ -775,6 +782,36 @@ class MaestroBot(discord.Client):
         self._schedule_lock = asyncio.Lock()
         self.schedules = ScheduleStore(settings.state_dir / "schedules" / "registry.json")
         self._token_alert_cooldown = TokenAlertCooldown(settings.state_dir)
+        self._vema_http: VemaHttpServer | None = None
+        self.vema_gateway: RequestGateway | None = None
+        if settings.vema_http_enabled and settings.vema_http_token:
+            vema_dir = settings.state_dir / "vema"
+            ledger = RequestLedger(vema_dir / "ledger.json")
+            events = EventLog(vema_dir / "events.json")
+            lifecycle = CallableLifecycle(
+                resume_fn=self._vema_resume_or_queue,
+                create_fn=self._vema_create_persist,
+                oneshot_fn=self._vema_run_oneshot,
+            )
+            self.vema_gateway = RequestGateway(
+                store=self.sessions,
+                catalog=self.catalog,
+                queues=self.thread_queues,
+                ledger=ledger,
+                events=events,
+                lifecycle=lifecycle,
+                version=__version__,
+            )
+            self._vema_http = VemaHttpServer(
+                gateway=self.vema_gateway,
+                auth=VemaAuth(
+                    token=settings.vema_http_token,
+                    owner_id=settings.vema_http_owner_id,
+                    label="vema-operator",
+                ),
+                host=settings.vema_http_host,
+                port=settings.vema_http_port,
+            )
         self.laya = LayaClient(
             enabled=settings.laya_enabled,
             ssh_host=settings.laya_ssh_host,
@@ -5220,6 +5257,210 @@ class MaestroBot(discord.Client):
                 logger.exception("attachment TTL cleanup failed")
             await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
 
+    async def _vema_resume_or_queue(
+        self, *, owner_id: int, thread_id: int, prompt: str
+    ) -> LifecycleResult:
+        """Resume/queue into an existing Discord-backed persist thread."""
+        rec = self.sessions.get_active(thread_id)
+        if rec is None:
+            return LifecycleResult(
+                ok=False, state="failed", message="Session not active"
+            )
+        if int(rec.owner_id) != int(owner_id):
+            return LifecycleResult(
+                ok=False, state="failed", message="Session not authorized"
+            )
+        text = (prompt or "").strip()
+        if not text:
+            return LifecycleResult(
+                ok=False, state="failed", message="Empty prompt"
+            )
+        # Continuity marker in-thread (best-effort).
+        channel = self.get_channel(thread_id)
+        if channel is None:
+            try:
+                channel = await self.fetch_channel(thread_id)
+            except discord.HTTPException:
+                channel = None
+        if isinstance(channel, discord.Thread):
+            try:
+                await channel.send(
+                    f"**VEMA** · queued/resume from gateway…\n> {text[:200]}"
+                )
+            except discord.HTTPException as e:
+                logger.warning("vema thread notify failed: %s", e)
+        status, pos, job_id = await self.thread_queues.enqueue(thread_id, text)
+        ref = opaque_session_ref(rec)
+        if status == "full":
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message="Thread queue full",
+                thread_id=thread_id,
+                session_ref=ref,
+            )
+        state = "running" if status == "started" else "queued"
+        return LifecycleResult(
+            ok=True,
+            state=state,
+            message=f"enqueue:{status}",
+            thread_id=thread_id,
+            session_ref=ref,
+            meta={"queue_position": pos, "job_id": job_id, "enqueue": status},
+        )
+
+    async def _vema_create_persist(
+        self, *, owner_id: int, prompt: str, project_id: str = ""
+    ) -> LifecycleResult:
+        text = (prompt or "").strip()
+        if not text:
+            return LifecycleResult(
+                ok=False, state="failed", message="Empty prompt"
+            )
+        if project_id:
+            text = f"[project:{project_id}] {text}"
+        try:
+            user = await self.fetch_user(int(owner_id))
+        except discord.HTTPException as e:
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message=f"Cannot fetch operator user: {type(e).__name__}: {e}",
+            )
+        guild_id = self.settings.guild_id or None
+        try:
+            home = await self._get_thread_home_channel(guild_id)
+        except RuntimeError as e:
+            return LifecycleResult(ok=False, state="failed", message=str(e))
+        try:
+            notify = await home.send(
+                f"**VEMA → ca_persist** · opening for {user.mention}…"
+            )
+        except discord.HTTPException as e:
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message=f"Cannot post in home: {type(e).__name__}: {e}",
+            )
+        try:
+            thread = await self._start_persist_session(
+                user=user,
+                text=text,
+                notify_message=notify,
+                source="vema",
+                guild_id=guild_id,
+            )
+        except Exception as e:
+            logger.exception("vema create_persist failed")
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message=f"{type(e).__name__}: {e}",
+            )
+        rec = self.sessions.get_active(thread.id)
+        ref = opaque_session_ref(rec) if rec is not None else ""
+        return LifecycleResult(
+            ok=True,
+            state="running",
+            message="persist session started",
+            thread_id=int(thread.id),
+            session_ref=ref,
+        )
+
+    async def _vema_run_oneshot(
+        self, *, owner_id: int, prompt: str, project_id: str = ""
+    ) -> LifecycleResult:
+        text = (prompt or "").strip()
+        if not text:
+            return LifecycleResult(
+                ok=False, state="failed", message="Empty prompt"
+            )
+        if project_id:
+            text = f"[project:{project_id}] {text}"
+        try:
+            user = await self.fetch_user(int(owner_id))
+        except discord.HTTPException as e:
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message=f"Cannot fetch operator user: {type(e).__name__}: {e}",
+            )
+        guild_id = self.settings.guild_id or None
+        try:
+            home = await self._get_thread_home_channel(guild_id)
+        except RuntimeError as e:
+            return LifecycleResult(ok=False, state="failed", message=str(e))
+        try:
+            status_msg = await home.send(
+                f"**VEMA → ca** · oneshot for {user.mention}…"
+            )
+        except discord.HTTPException as e:
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message=f"Cannot post in home: {type(e).__name__}: {e}",
+            )
+        run_id = int(status_msg.id)
+        slot = AgentProcSlot()
+        self._oneshot_slots[run_id] = slot
+        stop_view = StopCaView(self, run_id, kind="oneshot")
+        keep_stop = True
+
+        async def set_status(content: str, *, reliable: bool = False) -> bool:
+            view = (
+                stop_view
+                if keep_stop and not stop_view.is_finished()
+                else None
+            )
+            try:
+                await status_msg.edit(content=content[:_DISCORD_MSG_MAX], view=view)
+                return True
+            except discord.HTTPException:
+                return False
+
+        async def send_extra(content: str) -> None:
+            try:
+                await home.send(content[:_DISCORD_MSG_MAX])
+            except discord.HTTPException as e:
+                logger.warning("vema oneshot extra failed: %s", e)
+
+        try:
+            await self._run_ca_core(
+                text=text,
+                user=user,
+                source="vema",
+                set_status=set_status,
+                send_extra=send_extra,
+                channel=home,
+                proc_slot=slot,
+                outbound_dir=oneshot_outbound_dir(
+                    self.settings.state_dir, run_id
+                ),
+                model=CURSOR_MODEL_AUTO,
+            )
+        except Exception as e:
+            logger.exception("vema oneshot failed")
+            return LifecycleResult(
+                ok=False,
+                state="failed",
+                message=f"{type(e).__name__}: {e}",
+            )
+        finally:
+            keep_stop = False
+            stop_view.stop()
+            try:
+                await status_msg.edit(view=None)
+            except discord.HTTPException:
+                pass
+            if self._oneshot_slots.get(run_id) is slot:
+                self._oneshot_slots.pop(run_id, None)
+        return LifecycleResult(
+            ok=True,
+            state="completed",
+            message="oneshot finished",
+            meta={"run_id": run_id},
+        )
+
     async def setup_hook(self) -> None:
         guild_ids = self.settings.guild_ids
         if guild_ids:
@@ -5259,6 +5500,21 @@ class MaestroBot(discord.Client):
                 self._schedule_loop(),
                 name="maestro-schedule-loop",
             )
+        if self._vema_http is not None:
+            try:
+                await self._vema_http.start()
+            except VemaBindError as e:
+                logger.error("VEMA HTTP bind refused: %s", e)
+            except OSError as e:
+                logger.error("VEMA HTTP start failed: %s", e)
+
+    async def close(self) -> None:
+        if self._vema_http is not None:
+            try:
+                await self._vema_http.stop()
+            except Exception:
+                logger.exception("VEMA HTTP stop failed")
+        await super().close()
 
     async def on_ready(self) -> None:
         user = self.user

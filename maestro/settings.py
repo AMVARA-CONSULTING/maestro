@@ -105,6 +105,12 @@ class Settings:
     schedules_tick_seconds: float = 60.0
     schedules_min_interval_seconds: int = 60
     schedules_stale_running_seconds: float = 7200.0
+    #: VEMA Request Gateway (loopback HTTP). Off unless enabled + token set.
+    vema_http_enabled: bool = False
+    vema_http_host: str = "127.0.0.1"
+    vema_http_port: int = 8765
+    vema_http_token: str = ""
+    vema_http_owner_id: int = LUIPY_DISCORD_ID
 
     @property
     def allowed_user_id(self) -> int:
@@ -574,6 +580,40 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     if schedules_stale_running_seconds < 300.0:
         schedules_stale_running_seconds = 300.0
 
+    vema_cfg = raw.get("vema") if isinstance(raw.get("vema"), dict) else {}
+    env_vema = _env_truthy("VEMA_HTTP_ENABLED")
+    vema_http_token = (os.environ.get("VEMA_HTTP_TOKEN") or "").strip()
+    vema_http_enabled = (
+        bool(env_vema)
+        if env_vema is not None
+        else bool(vema_cfg.get("enabled", False))
+    )
+    # Token required to actually listen; enabled alone is not enough.
+    if not vema_http_token:
+        vema_http_enabled = False
+    vema_http_host = (
+        os.environ.get("VEMA_HTTP_HOST")
+        or str(vema_cfg.get("host") or "127.0.0.1")
+    ).strip() or "127.0.0.1"
+    try:
+        vema_http_port = int(
+            os.environ.get("VEMA_HTTP_PORT") or vema_cfg.get("port") or 8765
+        )
+    except (TypeError, ValueError):
+        vema_http_port = 8765
+    if vema_http_port < 1 or vema_http_port > 65535:
+        vema_http_port = 8765
+    try:
+        vema_http_owner_id = int(
+            os.environ.get("VEMA_HTTP_OWNER_ID")
+            or vema_cfg.get("owner_id")
+            or LUIPY_DISCORD_ID
+        )
+    except (TypeError, ValueError):
+        vema_http_owner_id = LUIPY_DISCORD_ID
+    if vema_http_owner_id <= 0:
+        vema_http_owner_id = LUIPY_DISCORD_ID
+
     homes = _load_homes(discord_cfg if isinstance(discord_cfg, dict) else {})
     primary = homes[0] if homes else DiscordHome(guild_id=0, channel_id=0)
     discord_cfg_dict = discord_cfg if isinstance(discord_cfg, dict) else {}
@@ -679,4 +719,9 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         schedules_tick_seconds=schedules_tick_seconds,
         schedules_min_interval_seconds=schedules_min_interval_seconds,
         schedules_stale_running_seconds=schedules_stale_running_seconds,
+        vema_http_enabled=vema_http_enabled,
+        vema_http_host=vema_http_host,
+        vema_http_port=vema_http_port,
+        vema_http_token=vema_http_token,
+        vema_http_owner_id=vema_http_owner_id,
     )

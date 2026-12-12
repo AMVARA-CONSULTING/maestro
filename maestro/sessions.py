@@ -177,6 +177,18 @@ class SessionStore:
     def iter_active(self) -> list[SessionRecord]:
         return [r for r in self._sessions.values() if r.status == "active"]
 
+    def iter_all(self) -> list[SessionRecord]:
+        """All stored sessions (active and closed)."""
+        return list(self._sessions.values())
+
+    def iter_by_status(self, status: str) -> list[SessionRecord]:
+        want = (status or "").strip().casefold()
+        if not want:
+            return self.iter_all()
+        if want == "active":
+            return self.iter_active()
+        return [r for r in self._sessions.values() if str(r.status or "").casefold() == want]
+
     def upsert(self, rec: SessionRecord) -> None:
         self._sessions[str(rec.thread_id)] = rec
         self.save()

@@ -186,6 +186,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca` `text` — one-shot (no thread; **Stop** on busy status; always **Auto**)
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
+• `/perpetual` — **inside** persist thread: toggle TTL exemption (`sessions.json` → `perpetual`)
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
 • `/debate` `[focus]` — **inside** persist thread only (slash; no NL): Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
 • `/schedule` — durable bot schedules (list/add/pause/resume/remove/run/next); UTC; restart-safe (#8524)
@@ -197,7 +198,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone / reply-author ping to Maestro does **not** wake; an explicit `@Maestro` in the text does (cited reply still injected when awake)
 
 **Also**
-• Persist idle TTL: **7d** default · daily restart-safe sweep → `/doc_and_thread_end` (abort sweep on Cursor quota; override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off)
+• Persist idle TTL: **7d** default · daily restart-safe sweep → `/doc_and_thread_end` (abort sweep on Cursor quota; override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off). Skip threads with `perpetual: true` (`/perpetual` toggle)
 • Persist thread title: bound → `project · host · stamp`; unbound / soft-`maestro` → slug from first msg (new threads only)
 • Attachments (images, PDF, ZIP, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
@@ -623,6 +624,7 @@ def _looks_like_maestro_product(text: str) -> bool:
         "/thread_end",
         "/ca_persist",
         "/ca_model",
+        "/perpetual",
         "/stop_ca",
         "/list_projects",
         "/list_skills",
@@ -851,7 +853,13 @@ class MaestroBot(discord.Client):
         On Cursor quota exhaustion during the doc resume, returns ``quota``
         and does **not** force-close the thread.
         """
-        if self.sessions.get_active(thread_id) is None:
+        rec = self.sessions.get_active(thread_id)
+        if rec is None:
+            return "skipped"
+        if rec.perpetual:
+            logger.info(
+                "idle sweep skip perpetual thread=%s days=%s", thread_id, days
+            )
             return "skipped"
         if self.thread_queues.is_busy(thread_id):
             logger.info(
@@ -2160,6 +2168,13 @@ class MaestroBot(discord.Client):
             await bot._run_ca_model(interaction, model=model.value)
 
         @self.tree.command(
+            name="perpetual",
+            description="Toggle idle-TTL exemption for this persist thread (no LLM)",
+        )
+        async def perpetual_cmd(interaction: discord.Interaction) -> None:
+            await bot._run_perpetual(interaction)
+
+        @self.tree.command(
             name="ca_usage",
             description="Cursor Ultra/Pro usage + logged-in email (no LLM)",
         )
@@ -3038,6 +3053,45 @@ class MaestroBot(discord.Client):
             body = f"**Cursor usage** failed\n{type(e).__name__}: {e}"
         await self._edit_interaction(interaction, body)
 
+    async def _run_perpetual(self, interaction: discord.Interaction) -> None:
+        """Toggle sessions.json ``perpetual`` for this persist thread (TTL skip)."""
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        ch = interaction.channel
+        if not isinstance(ch, discord.Thread):
+            await interaction.response.send_message(
+                "`/perpetual` only works **inside** a Maestro persist thread.",
+                ephemeral=True,
+            )
+            return
+        rec = self.sessions.get_active(ch.id)
+        if rec is None:
+            await interaction.response.send_message(
+                "No active Maestro session for this thread.",
+                ephemeral=True,
+            )
+            return
+        updated = self.sessions.toggle_perpetual(ch.id)
+        if updated is None:
+            await interaction.response.send_message(
+                "Could not update session (missing row).",
+                ephemeral=True,
+            )
+            return
+        self._touch_thread_activity(ch.id)
+        if updated.perpetual:
+            body = (
+                "**Perpetual ON** · idle TTL will **not** auto-close this thread. "
+                "Run `/perpetual` again to turn OFF. Manual `/thread_end` still works."
+            )
+        else:
+            body = (
+                "**Perpetual OFF** · idle TTL applies again "
+                "(daily sweep → `/doc_and_thread_end` when idle)."
+            )
+        await interaction.response.send_message(body)
+
     async def _run_ca_model(
         self, interaction: discord.Interaction, *, model: str
     ) -> None:
@@ -3432,7 +3486,7 @@ class MaestroBot(discord.Client):
         await thread.send(
             f"{ready_line}\n"
             f"Start prompts with **@Maestro**. `/ca_model` changes this thread's model "
-            f"(Cursor↔Ollama hot-swap OK) · "
+            f"(Cursor↔Ollama hot-swap OK) · `/perpetual` toggles TTL exemption · "
             f"`/stop_ca` stops the current run · `/thread_end` destroys this thread"
             f"{ttl_ready}."
         )

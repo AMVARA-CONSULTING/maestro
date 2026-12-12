@@ -56,6 +56,8 @@ class SessionRecord:
     cursor_model: str = "auto"
     #: Last operator/agent activity (ISO UTC). Used by the daily idle sweep.
     last_activity_at: str = ""
+    #: When True, idle TTL sweep never auto-closes this thread.
+    perpetual: bool = False
 
     def activity_timestamp(self) -> datetime | None:
         """Effective activity time (last_activity_at, else created_at)."""
@@ -91,6 +93,7 @@ class SessionRecord:
         cursor_model = str(raw.get("cursor_model") or "auto").strip() or "auto"
         created_at = str(raw.get("created_at") or _utc_now())
         last_activity_at = str(raw.get("last_activity_at") or "").strip() or created_at
+        perpetual = raw.get("perpetual") is True
         return cls(
             thread_id=int(raw["thread_id"]),
             cursor_chat_id=str(raw["cursor_chat_id"]),
@@ -108,6 +111,7 @@ class SessionRecord:
             agent=agent_raw,
             cursor_model=cursor_model,
             last_activity_at=last_activity_at,
+            perpetual=perpetual,
         )
 
 
@@ -224,6 +228,25 @@ class SessionStore:
         self.save()
         return rec
 
+    def set_perpetual(
+        self, thread_id: int, perpetual: bool
+    ) -> SessionRecord | None:
+        """Set or clear the idle-TTL exemption for a session row."""
+        rec = self.get(thread_id)
+        if rec is None:
+            return None
+        rec.perpetual = bool(perpetual)
+        self._sessions[str(thread_id)] = rec
+        self.save()
+        return rec
+
+    def toggle_perpetual(self, thread_id: int) -> SessionRecord | None:
+        """Flip ``perpetual``. Returns the updated record."""
+        rec = self.get(thread_id)
+        if rec is None:
+            return None
+        return self.set_perpetual(thread_id, not bool(rec.perpetual))
+
     def add_mentioned_issues(
         self, thread_id: int, issue_ids: list[int]
     ) -> SessionRecord | None:
@@ -266,6 +289,8 @@ class SessionStore:
         ref = now or datetime.now(timezone.utc)
         out: list[SessionRecord] = []
         for rec in self.iter_active():
+            if rec.perpetual:
+                continue
             idle = rec.idle_for(now=ref)
             if idle is None:
                 continue

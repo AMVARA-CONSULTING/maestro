@@ -15,6 +15,7 @@ alwaysApply: true
 - `/thread_end` only **inside** the thread: close map + delete thread.
 - `/doc_and_thread_end` `[note]` only **inside** the thread: persist resume with a fixed English Redmine doc/status prompt (optional note), then auto `/thread_end` clean:Yes. Cancel/timeout/fail/Cursor quota does not auto-close.
 - Idle TTL daily sweep uses `/doc_and_thread_end` (not bare `/thread_end`). Cursor quota mid-resume aborts the whole sweep; remaining idle threads stay open.
+- `/perpetual` (inside thread, no LLM) toggles `sessions.json` → `perpetual`. When **true**, idle TTL skips that thread. Manual `/thread_end` still closes it.
 - Resume failures: notify + Retry / New Cursor session / End thread.
 
 ## Do not

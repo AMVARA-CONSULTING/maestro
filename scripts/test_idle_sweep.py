@@ -86,6 +86,35 @@ def main() -> int:
 
         assert store.list_idle_active(idle_days=0, now=now) == []
 
+        # Perpetual threads are never selected for idle TTL.
+        store.upsert(_rec(6, created_at=old))
+        toggled = store.toggle_perpetual(6)
+        assert toggled is not None and toggled.perpetual is True
+        idle3 = store.list_idle_active(idle_days=7, now=now)
+        assert 6 not in {r.thread_id for r in idle3}
+        loaded_p = SessionRecord.from_dict(
+            {
+                "thread_id": 7,
+                "cursor_chat_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "workspace": "/tmp",
+                "project_id": "maestro",
+                "host": "lu-zero",
+                "owner_id": 1,
+                "parent_channel_id": 1,
+                "anchor_message_id": 1,
+                "status": "active",
+                "created_at": old,
+                "perpetual": True,
+            }
+        )
+        assert loaded_p.perpetual is True
+        store.upsert(loaded_p)
+        assert 7 not in {
+            r.thread_id for r in store.list_idle_active(idle_days=7, now=now)
+        }
+        store.toggle_perpetual(6)
+        assert store.get(6) is not None and store.get(6).perpetual is False
+
     print("OK idle_sweep")
     return 0
 

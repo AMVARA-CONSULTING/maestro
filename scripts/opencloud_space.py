@@ -224,6 +224,57 @@ def cmd_put(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rm(args: argparse.Namespace) -> int:
+    env = load_env()
+    url, user, token, space = creds(env)
+    auth = auth_header(user, token)
+    rel = normalize_rel(args.remote)
+    if not rel or rel.endswith("/"):
+        raise SystemExit("Remote path must be a file")
+    target = dav_base(url, space) + urllib.parse.quote(rel)
+    status, _ = request("DELETE", target, auth, allow_statuses={200, 204, 404})
+    if status not in (200, 204, 404):
+        raise SystemExit(f"Unexpected DELETE status {status}")
+    print(f"OK\trm\t{rel}\tHTTP {status}")
+    return 0
+
+
+def probe_auth() -> tuple[bool, str]:
+    """Return (ok, detail). detail never includes the token."""
+    try:
+        env = load_env()
+        url, user, token, space = creds(env)
+    except SystemExit as exc:
+        return False, str(exc)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"{type(exc).__name__}: {exc}"
+    auth = auth_header(user, token)
+    target = dav_base(url, space) + "maestro_input/"
+    propfind = (
+        b'<?xml version="1.0"?>'
+        b'<d:propfind xmlns:d="DAV:">'
+        b"<d:prop><d:resourcetype/></d:prop></d:propfind>"
+    )
+    try:
+        status, body = request(
+            "PROPFIND",
+            target,
+            auth,
+            data=propfind,
+            headers={"Depth": "0", "Content-Type": "application/xml"},
+            allow_statuses={200, 207, 401, 403},
+        )
+    except SystemExit as exc:
+        return False, str(exc)
+    if status in (200, 207):
+        return True, f"HTTP {status}"
+    if status == 401:
+        return False, "OpenCloud app token expired or invalid (HTTP 401)"
+    if status == 403:
+        return False, "OpenCloud Space access denied (HTTP 403)"
+    return False, f"Unexpected PROPFIND HTTP {status}: {body[:120]!r}"
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Maestro OpenCloud Space hangar CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -246,7 +297,20 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("remote", help="Remote relative path including filename")
     s.set_defaults(func=cmd_put)
 
+    s = sub.add_parser("rm", help="Delete a file in the Space")
+    s.add_argument("remote", help="Remote relative path including filename")
+    s.set_defaults(func=cmd_rm)
+
+    s = sub.add_parser("probe", help="Check OpenCloud auth (no secrets printed)")
+    s.set_defaults(func=cmd_probe)
+
     return p
+
+
+def cmd_probe(_: argparse.Namespace) -> int:
+    ok, detail = probe_auth()
+    print(("OK" if ok else "FAIL") + "\t" + detail)
+    return 0 if ok else 2
 
 
 def main(argv: list[str] | None = None) -> int:

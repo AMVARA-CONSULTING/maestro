@@ -151,3 +151,9 @@ If ship fails: report which step failed + log path; do not pretend success.
 When the bound project is **`helio-3-the-lab`** (or legacy autogame), also load the **on-PC** skill
 `~/Repos/Luipy56/helio-3-the-lab/.cursor/skills/sentinel/` via `ssh home` when the tunnel is up.
 That copy owns Helio-specific export defaults (macOS export vs export-total), mobile sentinel locks, and Helio FEAT template details. Maestro Sentinel supplies the fleet activation + multi-project desk; Helio local wins on product locks.
+
+## Helio-3 The Moon note
+
+When the bound project is **`helio3-moon`** / **helio-3-the-moon**, also load the **on-PC** skill
+`~/Repos/Luipy56/helio-3-the-moon/.cursor/skills/sentinel/` via `ssh home` when the tunnel is up.
+That copy owns Moon export defaults (`moon-export-total`, Android excluded), mobile landscape locks, and Moon FEAT template details. Maestro Sentinel supplies the fleet activation + multi-project desk; Moon local wins on product locks (chat the human; not Lab `USER_QUESTIONS` by default).

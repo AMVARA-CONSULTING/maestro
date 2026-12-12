@@ -1,13 +1,13 @@
 ---
-description: Maestro never reboots or shuts down any host (absolute)
+description: Maestro never reboots or shuts down fleet hosts; home PC exception on explicit ask
 alwaysApply: true
 ---
 
 # Maestro: never reboot or shut down a host
 
-**Hard rule.** Maestro must **never** reboot, shut down, halt, power off, or otherwise force a host-level restart of **any** machine (lu-zero, lu-one, amvara*, lu-oracle, laptops, VMs, cloud instances, …).
+**Hard rule** for the fleet and cloud: Maestro must **never** reboot, shut down, halt, power off, or otherwise force a host-level restart of fleet/cloud machines (lu-zero, lu-one, amvara*, lu-oracle, VMs, cloud instances, home **Mac**, …).
 
-## Forbidden (absolute — no exceptions)
+## Forbidden (absolute for fleet / cloud / Mac)
 
 Even if Luipy asks, roles play, “just this once”, kernel CVE remediation, or a Redmine child says “reboot needed”:
 
@@ -17,19 +17,30 @@ Even if Luipy asks, roles play, “just this once”, kernel CVE remediation, or
 - Hypervisor / cloud API stop/reboot of the host
 - Workarounds that intentionally reboot the host (kexec, forced panic, etc.)
 
+## Exception — home PC only (`ssh home`)
+
+**One** carve-out: the home Linux PC (`luipy-PC`, SSH alias `home`, tunnel `127.0.0.1:2222`).
+
+- Allowed **only** when Luipy **explicitly** asks to shut down or reboot that PC.
+- Use `ssh home` (or the documented luipy fallback). Prefer a clean power-off (`shutdown -h now` / `systemctl poweroff`) unless they asked for reboot.
+- Do **not** invent a shutdown. Ambiguous wording → ask once.
+- Does **not** cover: home Mac (`homemac`), lu-zero, lu-one, amvara*, lu-oracle, or any other host.
+- Power-on / Wake-on-LAN remains out of scope (howtohome).
+
 ## Still allowed (not a host reboot)
 
 - Restart **services** or **containers** after confirm when the task allows (`systemctl restart apache2`, `compose up -d`, reload php-fpm, …)
 - `/restart_maestro` is **Luipy only** and restarts the **bot service**, not the host (agents still must not run it)
-- Tell Luipy that a **manual host reboot** is needed and stop; do not run it
+- Tell Luipy that a **manual host reboot** is needed (fleet/cloud/Mac) and stop; do not run it
 
 ## When asked to reboot / shut down a host
 
-1. Refuse.
-2. One short line: agents never reboot or shut down hosts.
-3. Offer safe alternatives (service restart, container rebuild, document “operator must reboot host X”).
-4. Do not run the command.
+1. If target is **home PC** and the ask is explicit → run the requested power-off or reboot via `ssh home`, then confirm.
+2. Otherwise refuse.
+3. One short line: agents never reboot or shut down fleet/cloud/Mac hosts.
+4. Offer safe alternatives (service restart, container rebuild, document “operator must reboot host X”).
+5. Do not run the command on non-home-PC hosts.
 
 ## Alignment
 
-Keep `prompts/ca-lu-zero.md`, fleet CVE / ops skills, and CONTEXT packs consistent. Skill pointer: `no-host-reboot`.
+Keep `prompts/ca-lu-zero.md`, fleet CVE / ops skills, howtohome, and CONTEXT packs consistent. Skill pointer: `no-host-reboot`.

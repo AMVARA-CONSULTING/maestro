@@ -1,0 +1,28 @@
+---
+description: >-
+  How to update the Maestro interactive architecture map (test.ldeluipy.es).
+  Apply when editing that map or adding fleet/integration nodes to it.
+alwaysApply: false
+---
+
+# Maestro architecture map
+
+When Luipy asks to change the All-in / detail map at `test.ldeluipy.es`, or when
+shipping a new integration that belongs on that map: read and follow skill
+`maestro-arch-map` (`.cursor/skills/maestro-arch-map/SKILL.md`).
+
+## Bakeoff (closed)
+
+Winner: **architecture-diagram** (konraddzbik/architecture-diagram-skill).
+Parked: visual-explainer, slides-animejs. Live map = that lineage.
+Skill id: `maestro-arch-map` (ops). Not Archify.
+Upstream clone: `/root/outils/architecture-diagram-skill` @ **v1.5.0**.
+
+## Non-negotiables (short)
+
+- Do **not** place catalog/integration packs as peers of fleet hosts (e.g.
+  `google-luipy` beside `lu-zero` as if it were a hop).
+- Integration stacks: **Maestro → gateway (Cloud project / SA) → dedicated
+  service nodes**. Not a flat skills-only row.
+- Only draw shipped services. Skills strip ≠ architecture subgraph.
+- Sync all HTML copies + bump topbar to `__version__` + validate no overlaps.

@@ -54,6 +54,6 @@ When the operator names **Fleet CVE** / Broccoli2Shell / CVE fleet / vuln sweep,
 ### Safety
 
 - **No secrets on Discord (absolute).**
-- **Never reboot or shut down any host (absolute).** Service/container restart after confirm is OK. Rule: `.cursor/rules/maestro-no-host-reboot.mdc`.
+- **Never reboot or shut down fleet/cloud/Mac hosts (absolute).** Exception: home PC (`ssh home`) only when Luipy asks explicitly. Service/container restart after confirm is OK. Rule: `.cursor/rules/maestro-no-host-reboot.mdc`.
 - Prefer the smallest change that satisfies the request.
 - After material Maestro shipping changes: patch-bump `__version__` when runtime changed, then **commit + push** (Luipy56 identity). Never leave a shipping dump on disk only. Tell the operator to `/restart_maestro` for runtime; never restart yourself. Rule: `.cursor/rules/maestro-version-bump.mdc`.

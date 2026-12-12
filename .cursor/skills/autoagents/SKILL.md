@@ -38,12 +38,30 @@ relative to the catalog `path`. `/list_projects` marks them **autoagents**. Sess
 6. If down or stuck: start from **repo root** (parent of the aa dir) with nohup/logging as that project already does; or kill + restart if Luipy asked / clearly hung. Prefer the project's existing run pattern.
 7. Notify Luipy: task path created + loop status.
 
+### macOS (`ssh homemac`) — mandatory LaunchAgent path
+
+On the home Mac, **never** start loops with plain `ssh homemac '…/run-agent-loop.sh'`. SSH is a Background security session; `cursor-agent` cannot read Keychain tokens there.
+
+Use Maestro:
+
+```bash
+python3 /root/bots/maestro/scripts/maestro_mac_autoagents.py install   # once
+python3 /root/bots/maestro/scripts/maestro_mac_autoagents.py auth-probe
+python3 /root/bots/maestro/scripts/maestro_mac_autoagents.py start <project|all>
+python3 /root/bots/maestro/scripts/maestro_mac_autoagents.py status <project|all>
+python3 /root/bots/maestro/scripts/maestro_mac_autoagents.py stop <project|all>
+python3 /root/bots/maestro/scripts/maestro_mac_autoagents.py restart <project|all>
+```
+
+Auth check is **`cursor-agent status`** (not `--version`). If auth fails: ask Luipy to run `~/mac-unlock-keychain-and-loops.sh` in Terminal.app; do not tight-loop restarts. Pack: `contexts/mac-autoagents/CONTEXT.md`.
+
 ## Rules
 
 - Never post secrets from `autoagents.env` / `.env` to Discord.
 - A systemd unit whose name contains `autoagents` is not proof of an agent loop; check the project loop script / `pgrep`.
 - Do not treat `/data/amvara.ai/agents` as autoagents (different Python agents).
-- Remote hosts: operate via `ssh <alias>` against paths on that host.
+- Remote hosts: operate via `ssh <alias>` against paths on that host — **except homemac Autoagents** (LaunchAgent above).
+- Linux Autoagents workflow unchanged.
 
 ## Sentinel (opt-in sibling)
 

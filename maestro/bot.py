@@ -818,6 +818,11 @@ class MaestroBot(discord.Client):
                 events=events,
                 lifecycle=lifecycle,
                 version=__version__,
+                smart_settings=settings_from_bot(settings),
+                ollama_base_url=settings.ollama_base_url,
+                ollama_api_key=settings.ollama_api_key,
+                cursor_caller=self._smart_cursor_fallback_caller,
+                ensure_ollama=self._ensure_ollama_for_ca,
             )
             self._vema_http = VemaHttpServer(
                 gateway=self.vema_gateway,
@@ -5795,7 +5800,9 @@ class MaestroBot(discord.Client):
                 )
             except discord.HTTPException as e:
                 logger.warning("vema thread notify failed: %s", e)
-        status, pos, job_id = await self.thread_queues.enqueue(thread_id, text)
+        # Same external-route annotation as Discord Smart Session resume.
+        job = annotate_external_route(f"[source:vema]\n{text}")
+        status, pos, job_id = await self.thread_queues.enqueue(thread_id, job)
         ref = opaque_session_ref(rec)
         if status == "full":
             return LifecycleResult(

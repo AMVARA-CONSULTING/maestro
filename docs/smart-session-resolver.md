@@ -77,7 +77,7 @@ Agent sidecar (stripped before Discord):
 | D Cursor ephemeral fallback | **Shipped** |
 | E Active Discord resume/clarify UX | **Shipped** (mode default off) |
 | F Legacy backfill tool | **Ready** (report + `--apply`/`--dry-run`) |
-| G VEMA optional `session_ref` | Pending |
+| G VEMA shared `resolve_pipeline` | **Shipped** (v0.6.35+; see `docs/vema/PROTOCOL.md`) |
 
 ## Tools
 

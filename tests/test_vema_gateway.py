@@ -13,7 +13,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from maestro.catalog import CatalogIndex, HostCatalog, ProjectEntry  # noqa: E402
+from maestro.session_summary import SessionSummary  # noqa: E402
 from maestro.sessions import SessionRecord, SessionStore  # noqa: E402
+from maestro.smart_session import SmartSessionSettings  # noqa: E402
 from maestro.thread_queue import ThreadQueueManager  # noqa: E402
 from maestro.vema.events import EventLog  # noqa: E402
 from maestro.vema.gateway import RequestGateway  # noqa: E402
@@ -68,7 +70,13 @@ def _rec(thread_id: int, *, owner_id: int = 7, name: str = "vega work") -> Sessi
     )
 
 
-def _gw(tmp: Path, store: SessionStore) -> RequestGateway:
+def _gw(
+    tmp: Path,
+    store: SessionStore,
+    *,
+    mode: str = "active",
+    skip_llm: bool = True,
+) -> RequestGateway:
     return RequestGateway(
         store=store,
         catalog=_catalog(),
@@ -77,6 +85,8 @@ def _gw(tmp: Path, store: SessionStore) -> RequestGateway:
         events=EventLog(tmp / "events.json"),
         lifecycle=None,
         version="test",
+        smart_settings=SmartSessionSettings(mode=mode),
+        skip_llm=skip_llm,
     )
 
 
@@ -202,6 +212,113 @@ class GatewayWorkTests(unittest.TestCase):
                 self.assertTrue(resp.ok)
                 self.assertEqual(resp.action, "resume")
                 self.assertEqual(resp.data.get("lifecycle"), "unwired")
+                self.assertEqual(resp.data.get("session_ref"), ref)
+
+        asyncio.run(_run())
+
+    def test_mode_off_requires_ref_or_prefer(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                store = SessionStore(tmp / "sessions.json")
+                store.upsert(_rec(301))
+                gw = _gw(tmp, store, mode="off")
+                resp = await gw.handle(
+                    VemaRequest(
+                        kind="work",
+                        owner_id=7,
+                        prompt="continue docs without a ref",
+                        client_request_id="off-1",
+                    )
+                )
+                self.assertEqual(resp.action, "clarify")
+                self.assertEqual(resp.state, "need_clarification")
+
+        asyncio.run(_run())
+
+    def test_clarify_round_trip_reuses_request(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                store = SessionStore(tmp / "sessions.json")
+                a = _rec(410, name="alpha")
+                a.session_summary = SessionSummary(
+                    purpose="Helio-3 The Lab ops",
+                    current_focus="sentinel",
+                    keywords=["helio-3", "the-lab"],
+                    updated_at="2026-12-12T00:00:00+00:00",
+                )
+                b = _rec(411, name="beta")
+                b.session_summary = SessionSummary(
+                    purpose="Helio-3 Moon outreach",
+                    current_focus="octopus",
+                    keywords=["helio-3", "moon"],
+                    updated_at="2026-12-12T00:00:00+00:00",
+                )
+                store.upsert(a)
+                store.upsert(b)
+                gw = _gw(tmp, store, mode="active", skip_llm=True)
+                first = await gw.handle(
+                    VemaRequest(
+                        kind="work",
+                        owner_id=7,
+                        prompt="Continue Helio-3 work",
+                        hints=VemaHints(project_id="maestro"),
+                        client_request_id="clarify-1",
+                    )
+                )
+                # Heuristic may clarify or resume; force clarify path via ledger.
+                if first.action != "clarify":
+                    # Seed a pending clarify manually for round-trip coverage.
+                    entry = gw.ledger.create(
+                        owner_id=7,
+                        kind="work",
+                        state="need_clarification",
+                        prompt="Continue Helio-3 work",
+                        action="clarify",
+                        meta={
+                            "candidate_refs": [
+                                opaque_session_ref(a),
+                                opaque_session_ref(b),
+                            ]
+                        },
+                    )
+                    rid = entry.request_id
+                else:
+                    rid = first.request_id
+                ref = opaque_session_ref(a)
+                second = await gw.handle(
+                    VemaRequest(
+                        kind="work",
+                        owner_id=7,
+                        prompt="",
+                        session_ref=ref,
+                        filters={"clarify_request_id": rid},
+                        client_request_id="clarify-1b",
+                    )
+                )
+                self.assertEqual(second.request_id, rid)
+                self.assertIn(second.action, {"resume", "queue"})
+                self.assertEqual(second.data.get("session_ref"), ref)
+
+        asyncio.run(_run())
+
+    def test_invalid_session_ref_clarifies(self) -> None:
+        async def _run() -> None:
+            with tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                store = SessionStore(tmp / "sessions.json")
+                gw = _gw(tmp, store)
+                resp = await gw.handle(
+                    VemaRequest(
+                        kind="work",
+                        owner_id=7,
+                        prompt="x",
+                        hints=VemaHints(session_ref="vs_deadbeefdeadbeef"),
+                        client_request_id="bad-ref",
+                    )
+                )
+                self.assertEqual(resp.action, "clarify")
 
         asyncio.run(_run())
 

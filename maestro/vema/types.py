@@ -86,6 +86,16 @@ class VemaRequest:
             raise ValueError("kind must be 'query' or 'work'")
         hints = VemaHints.from_mapping(raw.get("hints"))
         filters = raw.get("filters") if isinstance(raw.get("filters"), dict) else {}
+        session_ref = _opt_str(raw.get("session_ref")) or hints.session_ref
+        # Keep top-level and hints.session_ref aligned (VEGA may send either).
+        if session_ref and hints.session_ref != session_ref:
+            hints = VemaHints(
+                project_id=hints.project_id,
+                host=hints.host,
+                session_ref=session_ref,
+                topic=hints.topic,
+                prefer=hints.prefer,
+            )
         return cls(
             kind=kind,
             owner_id=int(owner_id),
@@ -93,7 +103,7 @@ class VemaRequest:
             op=str(raw.get("op") or "").strip().casefold(),
             prompt=str(raw.get("prompt") or "").strip(),
             hints=hints,
-            session_ref=_opt_str(raw.get("session_ref")) or hints.session_ref,
+            session_ref=session_ref,
             filters=dict(filters),
         )
 

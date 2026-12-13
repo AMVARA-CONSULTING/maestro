@@ -2,11 +2,13 @@
 
 Qwen/VEGA decide WHEN to call Maestro. This package decides HOW using
 SessionStore, CatalogIndex, and ThreadQueueManager — not a second NL brain.
+
+Import ``RequestGateway`` from ``maestro.vema.gateway`` (not here) to avoid
+circular imports with ``smart_session``.
 """
 
 from __future__ import annotations
 
-from maestro.vema.gateway import RequestGateway
 from maestro.vema.session_query import (
     ProjectDTO,
     SessionDTO,
@@ -18,7 +20,6 @@ from maestro.vema.types import VemaRequest, VemaResponse
 
 __all__ = [
     "ProjectDTO",
-    "RequestGateway",
     "SessionDTO",
     "VemaRequest",
     "VemaResponse",

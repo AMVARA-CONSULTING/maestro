@@ -200,6 +200,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `/ca_persist` `text` `[model]` — thread + resume (`[Cursor]` / `[Ollama]` choices; default Auto)
 • `/ca_model` `model` — **inside** cursor persist thread: set model (hot-swap Cursor↔Ollama OK)
 • `/perpetual` — **inside** persist thread: toggle TTL exemption (`sessions.json` → `perpetual`)
+• `/thread_info` — **inside** persist thread: dump session JSON fields (name/status/purpose/perpetual/…) **no LLM**
 • `/ca_usage` — Cursor Ultra/Pro usage + logged-in email (**no LLM**)
 • `/debate` `[focus]` — **inside** persist thread only (slash; no NL): Maestro drafts an English brief → ephemeral peer (`gpt-5.6-sol`) critiques it (queue if busy; TTL 3)
 • `/schedule` — durable bot schedules (list/add/pause/resume/remove/run/next); UTC; restart-safe (#8524)
@@ -639,6 +640,7 @@ def _looks_like_maestro_product(text: str) -> bool:
         "/ca_persist",
         "/ca_model",
         "/perpetual",
+        "/thread_info",
         "/stop_ca",
         "/list_projects",
         "/list_skills",
@@ -2215,6 +2217,13 @@ class MaestroBot(discord.Client):
             await bot._run_perpetual(interaction)
 
         @self.tree.command(
+            name="thread_info",
+            description="Dump this persist thread's session fields (no LLM)",
+        )
+        async def thread_info_cmd(interaction: discord.Interaction) -> None:
+            await bot._run_thread_info(interaction)
+
+        @self.tree.command(
             name="ca_usage",
             description="Cursor Ultra/Pro usage + logged-in email (no LLM)",
         )
@@ -3154,6 +3163,36 @@ class MaestroBot(discord.Client):
                 "(daily sweep → `/doc_and_thread_end` when idle)."
             )
         await interaction.response.send_message(body)
+
+    async def _run_thread_info(self, interaction: discord.Interaction) -> None:
+        """Dump persist session fields from sessions.json (no LLM)."""
+        from maestro.sessions import format_thread_info
+
+        if not self._is_allowed(interaction.user.id):
+            await interaction.response.send_message(_DENY, ephemeral=True)
+            return
+        ch = interaction.channel
+        if not isinstance(ch, discord.Thread):
+            await interaction.response.send_message(
+                "`/thread_info` only works **inside** a Maestro persist thread.",
+                ephemeral=True,
+            )
+            return
+        rec = self.sessions.get_active(ch.id)
+        if rec is None:
+            await interaction.response.send_message(
+                "No active Maestro session for this thread.",
+                ephemeral=True,
+            )
+            return
+        self._touch_thread_activity(ch.id)
+        body = format_thread_info(
+            rec,
+            session_ref=opaque_session_ref(rec),
+            busy=self.thread_queues.is_busy(ch.id),
+            queue_len=self.thread_queues.queue_len(ch.id),
+        )
+        await interaction.response.send_message(body[:_DISCORD_MSG_MAX])
 
     async def _run_ca_model(
         self, interaction: discord.Interaction, *, model: str

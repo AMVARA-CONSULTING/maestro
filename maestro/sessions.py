@@ -135,6 +135,74 @@ def _session_to_json(rec: SessionRecord) -> dict[str, Any]:
     return data
 
 
+def _fmt_idle(seconds: float | None) -> str:
+    if seconds is None:
+        return "n/a"
+    s = int(max(0.0, seconds))
+    days, rem = divmod(s, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    parts: list[str] = []
+    if days:
+        parts.append(f"{days}d")
+    if hours or days:
+        parts.append(f"{hours}h")
+    if mins or hours or days:
+        parts.append(f"{mins}m")
+    if not parts:
+        parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
+def format_thread_info(
+    rec: SessionRecord,
+    *,
+    session_ref: str = "",
+    busy: bool = False,
+    queue_len: int = 0,
+) -> str:
+    """Human Discord dump of a persist session row (no LLM)."""
+    summary = rec.session_summary
+    purpose = (summary.purpose if summary else "") or ""
+    focus = (summary.current_focus if summary else "") or ""
+    keywords = list(summary.keywords) if summary else []
+    stamp = (rec.cursor_chat_id or "").strip()
+    stamp8 = stamp.split("-", 1)[0][:8] if stamp else ""
+    mentioned = rec.mentioned_issue_ids or []
+    rows: list[tuple[str, str]] = [
+        ("name", rec.thread_name or "(untitled)"),
+        ("status", rec.status or ""),
+        ("perpetual", "true" if rec.perpetual else "false"),
+        ("purpose", purpose or "(none)"),
+        ("current_focus", focus or "(none)"),
+        ("keywords", ", ".join(keywords) if keywords else "(none)"),
+        ("project_id", rec.project_id or "none"),
+        ("host", rec.host or ""),
+        ("session_ref", session_ref or "(n/a)"),
+        ("cursor_stamp", stamp8 or "(n/a)"),
+        ("cursor_chat_id", stamp or "(n/a)"),
+        ("model", rec.cursor_model or "auto"),
+        ("agent", rec.agent or "cursor"),
+        ("workspace", rec.workspace or ""),
+        ("busy", "true" if busy else "false"),
+        ("queue_len", str(int(queue_len))),
+        ("smart_session_exclude", "true" if rec.smart_session_exclude else "false"),
+        ("created_at", rec.created_at or ""),
+        ("last_activity_at", rec.last_activity_at or ""),
+        ("idle", _fmt_idle(rec.idle_for())),
+        ("thread_id", str(rec.thread_id)),
+        ("owner_id", str(rec.owner_id)),
+        (
+            "mentioned_issues",
+            ", ".join(f"#{n}" for n in mentioned) if mentioned else "(none)",
+        ),
+    ]
+    key_w = max(len(k) for k, _ in rows)
+    lines = [f"{k.ljust(key_w)}  {v}" for k, v in rows]
+    body = "\n".join(lines)
+    return f"**Thread info** · no LLM\n```\n{body}\n```"
+
+
 class SessionStore:
     def __init__(self, path: Path) -> None:
         self.path = path

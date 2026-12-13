@@ -7,6 +7,9 @@ import logging
 import os
 import tempfile
 from dataclasses import asdict, dataclass
+from typing import Any
+
+from maestro.session_summary import SessionSummary, merge_session_summary
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -58,6 +61,8 @@ class SessionRecord:
     last_activity_at: str = ""
     #: When True, idle TTL sweep never auto-closes this thread.
     perpetual: bool = False
+    #: Smart Session Resolver metadata (purpose / focus / keywords).
+    session_summary: SessionSummary | None = None
 
     def activity_timestamp(self) -> datetime | None:
         """Effective activity time (last_activity_at, else created_at)."""
@@ -94,6 +99,7 @@ class SessionRecord:
         created_at = str(raw.get("created_at") or _utc_now())
         last_activity_at = str(raw.get("last_activity_at") or "").strip() or created_at
         perpetual = raw.get("perpetual") is True
+        summary = SessionSummary.from_dict(raw.get("session_summary"))
         return cls(
             thread_id=int(raw["thread_id"]),
             cursor_chat_id=str(raw["cursor_chat_id"]),
@@ -112,7 +118,18 @@ class SessionRecord:
             cursor_model=cursor_model,
             last_activity_at=last_activity_at,
             perpetual=perpetual,
+            session_summary=summary,
         )
+
+
+def _session_to_json(rec: SessionRecord) -> dict[str, Any]:
+    data = asdict(rec)
+    summary = rec.session_summary
+    if summary is None or not summary.has_purpose:
+        data["session_summary"] = None
+    else:
+        data["session_summary"] = summary.to_dict()
+    return data
 
 
 class SessionStore:
@@ -148,7 +165,9 @@ class SessionStore:
     def save(self) -> None:
         payload = {
             "updated_at": _utc_now(),
-            "sessions": {k: asdict(v) for k, v in self._sessions.items()},
+            "sessions": {
+                k: _session_to_json(v) for k, v in self._sessions.items()
+            },
         }
         text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
         fd, tmp = tempfile.mkstemp(
@@ -246,6 +265,37 @@ class SessionStore:
         if rec is None:
             return None
         return self.set_perpetual(thread_id, not bool(rec.perpetual))
+
+    def find_by_chat_id(self, chat_id: str) -> SessionRecord | None:
+        """Active session with this Cursor chat id, if any."""
+        want = (chat_id or "").strip()
+        if not want:
+            return None
+        for rec in self.iter_active():
+            if (rec.cursor_chat_id or "").strip() == want:
+                return rec
+        return None
+
+    def update_session_summary(
+        self,
+        thread_id: int,
+        summary: SessionSummary,
+        *,
+        allow_purpose_change: bool = False,
+    ) -> SessionRecord | None:
+        """Validate+merge session_summary into an existing row."""
+        rec = self.get(thread_id)
+        if rec is None or not summary.has_purpose:
+            return None
+        merged = merge_session_summary(
+            rec.session_summary,
+            summary,
+            allow_purpose_change=allow_purpose_change,
+        )
+        rec.session_summary = merged
+        self._sessions[str(thread_id)] = rec
+        self.save()
+        return rec
 
     def add_mentioned_issues(
         self, thread_id: int, issue_ids: list[int]

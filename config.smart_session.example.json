@@ -1,0 +1,9 @@
+{
+  "smart_session": {
+    "metadata_enabled": true,
+    "request_summary_on_first_turn": true,
+    "mode": "shadow",
+    "max_candidates": 5,
+    "expand_candidates": 10
+  }
+}

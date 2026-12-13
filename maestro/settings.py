@@ -111,6 +111,12 @@ class Settings:
     vema_http_port: int = 8765
     vema_http_token: str = ""
     vema_http_owner_id: int = LUIPY_DISCORD_ID
+    #: Smart Session Resolver (NL ca_persist). mode: off|shadow|active
+    smart_session_metadata_enabled: bool = True
+    smart_session_request_summary: bool = True
+    smart_session_mode: str = "off"
+    smart_session_max_candidates: int = 5
+    smart_session_expand_candidates: int = 10
 
     @property
     def allowed_user_id(self) -> int:
@@ -614,6 +620,26 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     if vema_http_owner_id <= 0:
         vema_http_owner_id = LUIPY_DISCORD_ID
 
+    ss_cfg = raw.get("smart_session") if isinstance(raw.get("smart_session"), dict) else {}
+    smart_session_metadata_enabled = bool(ss_cfg.get("metadata_enabled", True))
+    smart_session_request_summary = bool(ss_cfg.get("request_summary_on_first_turn", True))
+    smart_session_mode = str(ss_cfg.get("mode") or "off").strip().casefold()
+    if smart_session_mode not in {"off", "shadow", "active"}:
+        smart_session_mode = "off"
+    try:
+        smart_session_max_candidates = int(ss_cfg.get("max_candidates") or 5)
+    except (TypeError, ValueError):
+        smart_session_max_candidates = 5
+    try:
+        smart_session_expand_candidates = int(ss_cfg.get("expand_candidates") or 10)
+    except (TypeError, ValueError):
+        smart_session_expand_candidates = 10
+    smart_session_max_candidates = max(1, min(20, smart_session_max_candidates))
+    smart_session_expand_candidates = max(1, min(40, smart_session_expand_candidates))
+    env_ss_mode = (os.environ.get("MAESTRO_SMART_SESSION_MODE") or "").strip().casefold()
+    if env_ss_mode in {"off", "shadow", "active"}:
+        smart_session_mode = env_ss_mode
+
     homes = _load_homes(discord_cfg if isinstance(discord_cfg, dict) else {})
     primary = homes[0] if homes else DiscordHome(guild_id=0, channel_id=0)
     discord_cfg_dict = discord_cfg if isinstance(discord_cfg, dict) else {}
@@ -724,4 +750,9 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         vema_http_port=vema_http_port,
         vema_http_token=vema_http_token,
         vema_http_owner_id=vema_http_owner_id,
+        smart_session_metadata_enabled=smart_session_metadata_enabled,
+        smart_session_request_summary=smart_session_request_summary,
+        smart_session_mode=smart_session_mode,
+        smart_session_max_candidates=smart_session_max_candidates,
+        smart_session_expand_candidates=smart_session_expand_candidates,
     )

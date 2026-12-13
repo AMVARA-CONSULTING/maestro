@@ -153,6 +153,15 @@ from maestro.restart_guard import (
 )
 from maestro.sanitize import chunk_discord, sanitize_for_discord
 from maestro.sessions import SessionRecord, SessionStore
+from maestro.session_summary import (
+    SUMMARY_SIDECAR_INSTRUCTIONS,
+    extract_and_strip_session_summary,
+)
+from maestro.smart_session import (
+    SmartSessionSettings,
+    decision_log_payload,
+    resolve_shadow,
+)
 from maestro.settings import Settings
 from maestro.status_heartbeat import StatusHeartbeat, status_looks_stuck
 from maestro.thread_queue import ThreadQueueManager
@@ -198,6 +207,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone / reply-author ping to Maestro does **not** wake; an explicit `@Maestro` in the text does (cited reply still injected when awake)
 
 **Also**
+• Smart Session Resolver (Stage A/B): `session_summary` + NL `ca_persist` shadow via `smart_session.mode` (`off`/`shadow`/`active`; resume UX pending)
 • Persist idle TTL: **7d** default · daily restart-safe sweep → `/doc_and_thread_end` (abort sweep on Cursor quota; override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off). Skip threads with `perpetual: true` (`/perpetual` toggle)
 • Persist thread title: bound → `project · host · stamp`; unbound / soft-`maestro` → slug from first msg (new threads only)
 • Attachments (images, PDF, ZIP, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
@@ -1624,6 +1634,7 @@ class MaestroBot(discord.Client):
         project: ProjectEntry | None,
         persist: bool = False,
         outbound_dir: Path | None = None,
+        resume_chat_id: str | None = None,
     ) -> str:
         parts = [
             f"Discord user: {user} (id={user.id}).",
@@ -1757,6 +1768,25 @@ class MaestroBot(discord.Client):
                 "Maestro product updates (bot/skills/rules) → Redmine **#8066**; "
                 "`/thread_end` close notes for `none` also go to #8066 (not #8077)."
             )
+        if (
+            persist
+            and self.settings.smart_session_metadata_enabled
+            and self.settings.smart_session_request_summary
+        ):
+            rec = None
+            if resume_chat_id:
+                rec = self.sessions.find_by_chat_id(resume_chat_id)
+            need = rec is None or rec.session_summary is None or not rec.session_summary.has_purpose
+            if need:
+                parts.extend(["", "### Session summary sidecar", SUMMARY_SIDECAR_INSTRUCTIONS])
+            elif rec is not None and rec.session_summary is not None:
+                s = rec.session_summary
+                parts.append(
+                    "Session purpose (do not invent a different one unless the operator "
+                    f"clearly changes goals): {s.purpose}"
+                )
+                if s.current_focus:
+                    parts.append(f"Current focus: {s.current_focus}")
         return "\n".join(parts)
 
     def _resolve_workspace(self, text: str) -> tuple[Path, str, ProjectEntry | None]:
@@ -2545,6 +2575,7 @@ class MaestroBot(discord.Client):
             project=project,
             persist=persist or bool(resume_chat_id),
             outbound_dir=outbound_dir,
+            resume_chat_id=resume_chat_id,
         )
         try:
             beat.update_detail(
@@ -2716,6 +2747,28 @@ class MaestroBot(discord.Client):
 
         # Do not scrape agent replies for close-note issue ids (caused hub/exam fan-out).
         # Operator messages are tracked separately when they arrive.
+
+        # Smart Session: strip metadata sidecar; persist purpose/focus when valid.
+        if self.settings.smart_session_metadata_enabled and result is not None:
+            clean_out, summary = extract_and_strip_session_summary(result.stdout or "")
+            if clean_out != (result.stdout or ""):
+                result = CursorAgentResult(
+                    session_id=result.session_id,
+                    exit_code=result.exit_code,
+                    stdout=clean_out,
+                    stderr=result.stderr,
+                    duration_seconds=result.duration_seconds,
+                )
+            if summary is not None and (persist or resume_chat_id):
+                chat = (result.session_id or resume_chat_id or "").strip()
+                rec = self.sessions.find_by_chat_id(chat) if chat else None
+                if rec is not None:
+                    self.sessions.update_session_summary(rec.thread_id, summary)
+                    logger.info(
+                        "session_summary updated thread=%s purpose=%r",
+                        rec.thread_id,
+                        (summary.purpose or "")[:80],
+                    )
 
         ask_tag = " · ask" if ask_mode else ""
         stamp = cursor_session_stamp(result.session_id) or "-"
@@ -5184,6 +5237,34 @@ class MaestroBot(discord.Client):
                 if isinstance(model_arg, str) and model_arg.strip()
                 else None
             )
+            # Smart Session Resolver: shadow/active. Explicit /ca_persist slash
+            # bypasses this (source=slash). Active resume not fully wired yet —
+            # shadow logs only; active currently logs + still creates (safe).
+            ss_mode = (self.settings.smart_session_mode or "off").casefold()
+            if ss_mode in {"shadow", "active"} and text:
+                try:
+                    proj = self._resolve_project(text)
+                    decision = resolve_shadow(
+                        self.sessions,
+                        owner_id=int(message.author.id),
+                        request_text=text,
+                        project_id=proj.id if proj is not None else None,
+                        settings=SmartSessionSettings(
+                            metadata_enabled=self.settings.smart_session_metadata_enabled,
+                            request_summary_on_first_turn=self.settings.smart_session_request_summary,
+                            mode=ss_mode,
+                            max_candidates=self.settings.smart_session_max_candidates,
+                            expand_candidates=self.settings.smart_session_expand_candidates,
+                        ),
+                    )
+                    logger.info(
+                        "smart_session %s nl-persist user=%s payload=%s",
+                        ss_mode,
+                        message.author.id,
+                        decision_log_payload(decision),
+                    )
+                except Exception:
+                    logger.exception("smart_session shadow resolve failed")
             if status_message is None:
                 status_message = await message.reply(
                     "Creating persist session…", mention_author=False

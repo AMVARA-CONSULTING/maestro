@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.30] - 2026-12-13
+
+- Smart Session Resolver Stage A/B: `session_summary` on persist sessions, Cursor sidecar strip/persist, Python candidate rank + shadow logging for NL `ca_persist` (`smart_session.mode` off|shadow|active). Active resume UX and Gemma decide still pending.
+
 ## [0.6.29] - 2026-12-12
 
 - Persist `/perpetual` toggle: `sessions.json` → `perpetual` skips idle TTL auto-close. Manual `/thread_end` unchanged.

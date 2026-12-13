@@ -1,6 +1,6 @@
 # Smart Session Resolver — UAT (manual Shadow)
 
-Production stays in **`mode: shadow`** for UAT (still creates; never executes resume/clarify). This guide is for acceptance after **v0.6.34+**.
+Live NL UAT may use **`mode: active`** (resume/clarify execute). Rollback anytime to `shadow`/`off` + `/restart_maestro`. This guide is for acceptance after **v0.6.34+**.
 
 ## A. Setup
 

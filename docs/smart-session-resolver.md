@@ -33,7 +33,7 @@ Plan source: operator brief (Discord attach). Manual UAT: `docs/smart-session-ua
 |--------|----------|
 | `off` | Metadata sidecar only (default / safe). |
 | `shadow` | Full pipeline + short Discord ack; **still creates** a new persist thread. |
-| `active` | Executes resume / create / clarify. **Do not enable until UAT passes.** |
+| `active` | Executes resume / create / clarify (live NL UAT). Rollback: `shadow`/`off` + `/restart_maestro`. |
 
 Override: `MAESTRO_SMART_SESSION_MODE=off|shadow|active`.
 

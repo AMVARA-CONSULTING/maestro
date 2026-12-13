@@ -495,6 +495,14 @@ async def resolve_pipeline(
 
     correlation_id = uuid.uuid4().hex[:12]
     t0 = time.monotonic()
+    # Pick up external backfill written to sessions.json while this process
+    # still holds empty in-memory summaries (no full reload required).
+    merge = getattr(store, "_merge_summaries_from_disk", None)
+    if callable(merge):
+        try:
+            merge()
+        except Exception:
+            logger.exception("smart_session disk summary merge failed")
     rank_t0 = time.monotonic()
     cands = rank_session_candidates(
         store,

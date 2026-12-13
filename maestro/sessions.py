@@ -162,7 +162,39 @@ class SessionStore:
                     logger.warning("skip bad session %s: %s", k, e)
         self._sessions = out
 
+    def _merge_summaries_from_disk(self) -> None:
+        """Keep on-disk ``session_summary`` when memory lacks a purpose.
+
+        External backfill tools may write ``sessions.json`` while the bot still
+        holds a stale in-memory copy. Without this merge, the next ``save()``
+        (touch_activity, upsert, shutdown) would wipe those summaries.
+        When both sides have a purpose, memory wins (live Cursor sidecar).
+        """
+        if not self.path.is_file():
+            return
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        items = raw.get("sessions") if isinstance(raw, dict) else None
+        if not isinstance(items, dict):
+            return
+        for k, v in items.items():
+            if not isinstance(v, dict):
+                continue
+            disk_summary = SessionSummary.from_dict(v.get("session_summary"))
+            if disk_summary is None or not disk_summary.has_purpose:
+                continue
+            tid = str(v.get("thread_id") or k)
+            mem = self._sessions.get(tid)
+            if mem is None:
+                continue
+            if mem.session_summary is None or not mem.session_summary.has_purpose:
+                mem.session_summary = disk_summary
+                self._sessions[tid] = mem
+
     def save(self) -> None:
+        self._merge_summaries_from_disk()
         payload = {
             "updated_at": _utc_now(),
             "sessions": {

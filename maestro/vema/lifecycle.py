@@ -21,15 +21,30 @@ class LifecycleResult:
 
 class LifecycleHooks(Protocol):
     async def resume_or_queue(
-        self, *, owner_id: int, thread_id: int, prompt: str
+        self,
+        *,
+        owner_id: int,
+        thread_id: int,
+        prompt: str,
+        request_id: str = "",
     ) -> LifecycleResult: ...
 
     async def create_persist(
-        self, *, owner_id: int, prompt: str, project_id: str = ""
+        self,
+        *,
+        owner_id: int,
+        prompt: str,
+        project_id: str = "",
+        request_id: str = "",
     ) -> LifecycleResult: ...
 
     async def run_oneshot(
-        self, *, owner_id: int, prompt: str, project_id: str = ""
+        self,
+        *,
+        owner_id: int,
+        prompt: str,
+        project_id: str = "",
+        request_id: str = "",
     ) -> LifecycleResult: ...
 
 
@@ -47,22 +62,46 @@ class CallableLifecycle:
     oneshot_fn: OneshotFn
 
     async def resume_or_queue(
-        self, *, owner_id: int, thread_id: int, prompt: str
+        self,
+        *,
+        owner_id: int,
+        thread_id: int,
+        prompt: str,
+        request_id: str = "",
     ) -> LifecycleResult:
         return await self.resume_fn(
-            owner_id=owner_id, thread_id=thread_id, prompt=prompt
+            owner_id=owner_id,
+            thread_id=thread_id,
+            prompt=prompt,
+            request_id=request_id,
         )
 
     async def create_persist(
-        self, *, owner_id: int, prompt: str, project_id: str = ""
+        self,
+        *,
+        owner_id: int,
+        prompt: str,
+        project_id: str = "",
+        request_id: str = "",
     ) -> LifecycleResult:
         return await self.create_fn(
-            owner_id=owner_id, prompt=prompt, project_id=project_id
+            owner_id=owner_id,
+            prompt=prompt,
+            project_id=project_id,
+            request_id=request_id,
         )
 
     async def run_oneshot(
-        self, *, owner_id: int, prompt: str, project_id: str = ""
+        self,
+        *,
+        owner_id: int,
+        prompt: str,
+        project_id: str = "",
+        request_id: str = "",
     ) -> LifecycleResult:
         return await self.oneshot_fn(
-            owner_id=owner_id, prompt=prompt, project_id=project_id
+            owner_id=owner_id,
+            prompt=prompt,
+            project_id=project_id,
+            request_id=request_id,
         )

@@ -581,7 +581,9 @@ class RequestGateway:
                 data=self._decision_data(decision, lifecycle="unwired"),
             )
 
-        result = await self._execute_lifecycle(req, decision)
+        result = await self._execute_lifecycle(
+            req, decision, request_id=entry.request_id
+        )
         self.ledger.update(
             entry.request_id,
             state=result.state,
@@ -622,7 +624,13 @@ class RequestGateway:
             ),
         )
 
-    async def _execute_lifecycle(self, req: VemaRequest, decision: Any) -> LifecycleResult:
+    async def _execute_lifecycle(
+        self,
+        req: VemaRequest,
+        decision: Any,
+        *,
+        request_id: str = "",
+    ) -> LifecycleResult:
         assert self.lifecycle is not None
         action = decision.action
         try:
@@ -637,18 +645,21 @@ class RequestGateway:
                     owner_id=req.owner_id,
                     thread_id=int(decision.thread_id),
                     prompt=req.prompt,
+                    request_id=request_id,
                 )
             if action == "create":
                 return await self.lifecycle.create_persist(
                     owner_id=req.owner_id,
                     prompt=req.prompt,
                     project_id=decision.project_id or (req.hints.project_id or ""),
+                    request_id=request_id,
                 )
             if action == "oneshot":
                 return await self.lifecycle.run_oneshot(
                     owner_id=req.owner_id,
                     prompt=req.prompt,
                     project_id=decision.project_id or (req.hints.project_id or ""),
+                    request_id=request_id,
                 )
         except Exception as e:
             logger.exception("vema lifecycle failed action=%s", action)

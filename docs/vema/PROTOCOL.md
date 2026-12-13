@@ -129,6 +129,10 @@ Duplicate `client_request_id` → idempotent ledger replay (`data.idempotent=tru
 
 On `resume`/`queue`, Maestro reuses the Discord thread, Cursor chat, project binding and thread queue, and injects the Smart Session external-route annotation (`[source:vema]`).
 
+After the queued Cursor turn finishes, the ledger request moves from `queued`/`running` to `completed` or `failed` (poll `request_status`).
+
+Explicit VEMA `hints.project_id` is applied as `[project:…]` and is **not** soft-unbound by the Discord “soft maestro” rule.
+
 ## Rollback
 
 Set `smart_session.mode` to `shadow` or `off` (and/or disable `vema.http`) then `/restart_maestro`.

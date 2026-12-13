@@ -3767,9 +3767,14 @@ class MaestroBot(discord.Client):
 
         # Soft/default ``maestro`` without product intent → unbound bind + msg slug title.
         # New persist sessions only (never rewrite existing threads).
+        # Explicit ``[project:…]`` (VEMA / operators) is an intentional bind — keep it.
+        explicit_project_tag = bool(
+            re.search(r"\[project:[^\]]+\]", text or "", flags=re.IGNORECASE)
+        )
         if (
             project_id.casefold() == "maestro"
             and not _looks_like_maestro_product(text)
+            and not explicit_project_tag
         ):
             logger.info(
                 "persist soft-maestro → unbound (title from first msg)"
@@ -4292,6 +4297,37 @@ class MaestroBot(discord.Client):
         finally:
             cleanup_debate_workspace(tmp)
 
+    def _extract_vema_request_id(self, text: str) -> tuple[str, str]:
+        """Strip optional VEMA ledger marker from a queued job. Returns (rid, text)."""
+        raw = text or ""
+        m = re.match(
+            r"^<<<MAESTRO_VEMA_REQUEST_ID:([0-9a-fA-F]+)>>>\s*\n?",
+            raw,
+        )
+        if not m:
+            return "", raw
+        return m.group(1).strip(), raw[m.end() :]
+
+    def _complete_vema_request(
+        self, request_id: str, *, state: str, message: str
+    ) -> None:
+        rid = (request_id or "").strip()
+        if not rid or self.vema_gateway is None:
+            return
+        try:
+            entry = self.vema_gateway.ledger.get(rid)
+            self.vema_gateway.ledger.update(
+                rid, state=state, message=message
+            )
+            self.vema_gateway.events.append(
+                category="completed" if state == "completed" else "failed",
+                owner_id=int(entry.owner_id) if entry is not None else 0,
+                request_id=rid,
+                message=message,
+            )
+        except Exception:
+            logger.exception("vema ledger complete failed request_id=%s", rid)
+
     async def _handle_queued_thread_turn(self, thread_id: int, text: str) -> None:
         self._touch_thread_activity(thread_id)
         rec = self.sessions.get_active(thread_id)
@@ -4313,6 +4349,8 @@ class MaestroBot(discord.Client):
                 return
         if not isinstance(channel, discord.Thread):
             return
+
+        vema_request_id, text = self._extract_vema_request_id(text)
 
         debate_focus = parse_debate_job(text)
         is_debate = debate_focus is not None
@@ -4443,6 +4481,11 @@ class MaestroBot(discord.Client):
                     pass
                 if self._thread_slots.get(thread_id) is slot:
                     self._thread_slots.pop(thread_id, None)
+            self._complete_vema_request(
+                vema_request_id,
+                state="completed",
+                message="debate turn finished",
+            )
             return
 
         workspace = Path(rec.workspace)
@@ -4456,6 +4499,9 @@ class MaestroBot(discord.Client):
                 )
             except discord.HTTPException:
                 pass
+            self._complete_vema_request(
+                vema_request_id, state="failed", message="pi thread retired"
+            )
             return
 
         if not hasattr(self, "_rich_done"):
@@ -4482,6 +4528,9 @@ class MaestroBot(discord.Client):
                 stop_view.stop()
                 if self._thread_slots.get(thread_id) is slot:
                     self._thread_slots.pop(thread_id, None)
+                self._complete_vema_request(
+                    vema_request_id, state="failed", message="laya harm block"
+                )
                 return
 
         out_dir = thread_outbound_dir(self.settings.state_dir, thread_id)
@@ -4658,6 +4707,24 @@ class MaestroBot(discord.Client):
                 close_label=close_label,
                 cancel_queue_worker=False,
             )
+
+        if vema_request_id:
+            if schedule_cancelled or schedule_timed_out or ca_result is None:
+                self._complete_vema_request(
+                    vema_request_id,
+                    state="failed",
+                    message=(
+                        "enqueue turn failed/cancelled"
+                        if schedule_cancelled or schedule_timed_out
+                        else "enqueue turn finished without result"
+                    ),
+                )
+            else:
+                self._complete_vema_request(
+                    vema_request_id,
+                    state="completed",
+                    message=f"enqueue turn exit={getattr(ca_result, 'exit_code', '?')}",
+                )
 
     async def rebind_thread_chat(self, thread_id: int) -> bool:
         rec = self.sessions.get_active(thread_id)
@@ -5769,7 +5836,12 @@ class MaestroBot(discord.Client):
             await asyncio.sleep(CLEANUP_INTERVAL_SECONDS)
 
     async def _vema_resume_or_queue(
-        self, *, owner_id: int, thread_id: int, prompt: str
+        self,
+        *,
+        owner_id: int,
+        thread_id: int,
+        prompt: str,
+        request_id: str = "",
     ) -> LifecycleResult:
         """Resume/queue into an existing Discord-backed persist thread."""
         rec = self.sessions.get_active(thread_id)
@@ -5801,7 +5873,10 @@ class MaestroBot(discord.Client):
             except discord.HTTPException as e:
                 logger.warning("vema thread notify failed: %s", e)
         # Same external-route annotation as Discord Smart Session resume.
-        job = annotate_external_route(f"[source:vema]\n{text}")
+        # Embed request_id so the queue worker can mark the VEMA ledger completed.
+        rid = (request_id or "").strip()
+        prefix = f"<<<MAESTRO_VEMA_REQUEST_ID:{rid}>>>\n" if rid else ""
+        job = prefix + annotate_external_route(f"[source:vema]\n{text}")
         status, pos, job_id = await self.thread_queues.enqueue(thread_id, job)
         ref = opaque_session_ref(rec)
         if status == "full":
@@ -5823,8 +5898,14 @@ class MaestroBot(discord.Client):
         )
 
     async def _vema_create_persist(
-        self, *, owner_id: int, prompt: str, project_id: str = ""
+        self,
+        *,
+        owner_id: int,
+        prompt: str,
+        project_id: str = "",
+        request_id: str = "",
     ) -> LifecycleResult:
+        _ = request_id  # first-turn completion tracked via thread resume jobs
         text = (prompt or "").strip()
         if not text:
             return LifecycleResult(
@@ -5881,8 +5962,14 @@ class MaestroBot(discord.Client):
         )
 
     async def _vema_run_oneshot(
-        self, *, owner_id: int, prompt: str, project_id: str = ""
+        self,
+        *,
+        owner_id: int,
+        prompt: str,
+        project_id: str = "",
+        request_id: str = "",
     ) -> LifecycleResult:
+        _ = request_id
         text = (prompt or "").strip()
         if not text:
             return LifecycleResult(

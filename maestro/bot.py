@@ -158,10 +158,13 @@ from maestro.session_summary import (
     extract_and_strip_session_summary,
 )
 from maestro.smart_session import (
-    SmartSessionSettings,
+    annotate_external_route,
     decision_log_payload,
-    resolve_shadow,
+    resolve_pipeline,
+    settings_from_bot,
 )
+from maestro.smart_session_pending import ClarifyPending, ClarifyPendingStore
+from maestro.smart_session_views import SmartClarifyView
 from maestro.settings import Settings
 from maestro.status_heartbeat import StatusHeartbeat, status_looks_stuck
 from maestro.thread_queue import ThreadQueueManager
@@ -207,7 +210,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • `@Maestro` — NL → usually `ca_persist` (router always Auto unless you ask for a model). Reply alone / reply-author ping to Maestro does **not** wake; an explicit `@Maestro` in the text does (cited reply still injected when awake)
 
 **Also**
-• Smart Session Resolver (Stage A/B): `session_summary` + NL `ca_persist` shadow via `smart_session.mode` (`off`/`shadow`/`active`; resume UX pending)
+• Smart Session Resolver: NL `ca_persist` via `smart_session.mode` (`off`/`shadow`/`active`; Gemma+Cursor fallback; active resume/clarify)
 • Persist idle TTL: **7d** default · daily restart-safe sweep → `/doc_and_thread_end` (abort sweep on Cursor quota; override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off). Skip threads with `perpetual: true` (`/perpetual` toggle)
 • Persist thread title: bound → `project · host · stamp`; unbound / soft-`maestro` → slug from first msg (new threads only)
 • Attachments (images, PDF, ZIP, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
@@ -785,6 +788,7 @@ class MaestroBot(discord.Client):
         self.thread_queues = ThreadQueueManager(max_queue=_QUEUE_MAX)
         self.thread_queues.set_handler(self._handle_queued_thread_turn)
         self.thread_queues.set_on_idle(self._on_thread_queue_idle)
+        self.smart_clarify = ClarifyPendingStore(ttl_s=900.0)
         self._last_thread_text: dict[int, str] = {}
         self._thread_slots: dict[int, AgentProcSlot] = {}
         self._oneshot_slots: dict[int, AgentProcSlot] = {}
@@ -3334,6 +3338,382 @@ class MaestroBot(discord.Client):
         )
         return True
 
+    async def _smart_cursor_fallback_caller(self, prompt: str):
+        """Ephemeral Cursor oneshot for Smart Session JSON decide (no resume)."""
+        timeout = float(
+            self.settings.smart_session_cursor_fallback_timeout_s or 90.0
+        )
+        return await call_cursor_agent_session(
+            bin_path=self.settings.cursor_agent_bin,
+            workspace=Path(self.settings.repo_root),
+            prompt_path=None,
+            state_dir=self.settings.state_dir,
+            user_request=prompt,
+            model="auto",
+            session_context=None,
+            timeout_seconds=timeout,
+            resume_chat_id=None,
+            inject_prompt_template=False,
+            soft_wall=False,
+            backend="cursor",
+            agent_local_bin=self.settings.agent_local_bin,
+            ollama_base_url=self.settings.ollama_base_url,
+            ollama_api_key=self.settings.ollama_api_key,
+        )
+
+    async def _nl_smart_session_route(
+        self,
+        *,
+        message: discord.Message,
+        text: str,
+        status_message: discord.Message | None,
+        model_req: str | None,
+        mode: str,
+    ) -> bool:
+        """Run full Smart Session pipeline. Return True if NL flow is fully handled.
+
+        Shadow always returns False (caller still creates). Active may return True
+        after resume/clarify.
+        """
+        shadow = mode == "shadow"
+        proj = self._resolve_project(text)
+        ss = settings_from_bot(self.settings)
+        if status_message is None:
+            status_message = await message.reply(
+                "Smart Session · resolving…", mention_author=False
+            )
+        else:
+            await _nl_edit_or_reply(
+                message, status_message, "Smart Session · resolving…"
+            )
+
+        # Ensure Ollama tunnel before Gemma (best-effort; pipeline fails safe).
+        try:
+            await self._ensure_ollama_for_ca()
+        except Exception:
+            logger.exception("smart_session ollama ensure failed")
+
+        cursor_caller = None
+        if ss.cursor_fallback_enabled:
+            cursor_caller = self._smart_cursor_fallback_caller
+
+        try:
+            pipeline = await resolve_pipeline(
+                self.sessions,
+                owner_id=int(message.author.id),
+                request_text=text,
+                project_id=proj.id if proj is not None else None,
+                settings=ss,
+                ollama_base_url=self.settings.ollama_base_url,
+                ollama_api_key=self.settings.ollama_api_key,
+                cursor_caller=cursor_caller,
+                shadow=shadow,
+            )
+        except Exception:
+            logger.exception("smart_session pipeline failed")
+            return False
+
+        logger.info(
+            "smart_session %s nl-persist user=%s payload=%s",
+            mode,
+            message.author.id,
+            decision_log_payload(pipeline.decision, pipeline=pipeline),
+        )
+
+        if shadow:
+            # Proposed decision logged only; production still creates.
+            return False
+
+        decision = pipeline.decision
+        if decision.decision == "resume" and decision.thread_id:
+            await self._smart_resume_into_thread(
+                message=message,
+                status_message=status_message,
+                thread_id=int(decision.thread_id),
+                text=text,
+                correlation_id=pipeline.correlation_id,
+                reason=decision.reason,
+            )
+            return True
+        if decision.decision == "clarify":
+            await self._smart_ask_clarify(
+                message=message,
+                status_message=status_message,
+                text=text,
+                model_req=model_req,
+                project_id=proj.id if proj is not None else None,
+                candidate_refs=list(decision.candidate_refs),
+                correlation_id=pipeline.correlation_id,
+                reason=decision.reason,
+            )
+            return True
+        # create → fall through to normal create
+        return False
+
+    async def _smart_resume_into_thread(
+        self,
+        *,
+        message: discord.Message,
+        status_message: discord.Message | None,
+        thread_id: int,
+        text: str,
+        correlation_id: str,
+        reason: str,
+    ) -> None:
+        rec = self.sessions.get_active(thread_id)
+        if rec is None or int(rec.owner_id) != int(message.author.id):
+            await _nl_edit_or_reply(
+                message,
+                status_message,
+                "Smart Session resume failed · session gone · creating new…",
+            )
+            await self._start_persist_session(
+                user=message.author,
+                text=text,
+                notify_message=status_message,
+                source="nl-persist",
+                source_message=message,
+                guild_id=getattr(message.guild, "id", None),
+            )
+            return
+
+        thread = self.get_channel(thread_id)
+        if thread is None:
+            try:
+                thread = await self.fetch_channel(thread_id)
+            except discord.HTTPException:
+                thread = None
+        if not isinstance(thread, discord.Thread):
+            await _nl_edit_or_reply(
+                message,
+                status_message,
+                "Smart Session resume failed · thread missing · creating new…",
+            )
+            await self._start_persist_session(
+                user=message.author,
+                text=text,
+                notify_message=status_message,
+                source="nl-persist",
+                source_message=message,
+                guild_id=getattr(message.guild, "id", None),
+            )
+            return
+
+        job = annotate_external_route(text)
+        status, pos, job_id = await self.thread_queues.enqueue(thread_id, job)
+        mention = thread.mention
+        purpose = ""
+        if rec.session_summary and rec.session_summary.purpose:
+            purpose = rec.session_summary.purpose[:80]
+        line = (
+            f"**Resumed** {mention}"
+            + (f" · `{purpose}`" if purpose else "")
+            + f" · `{status}`"
+            + (f" · queue `{pos}`" if status == "queued" else "")
+            + f" · corr `{correlation_id}`"
+        )
+        if status == "full":
+            line = (
+                f"**Resume queue full** for {mention} · "
+                f"retry later · corr `{correlation_id}`"
+            )
+        await _nl_edit_or_reply(message, status_message, line)
+        logger.info(
+            "smart_session active resume thread=%s status=%s job=%s reason=%s corr=%s",
+            thread_id,
+            status,
+            job_id,
+            reason,
+            correlation_id,
+        )
+
+    async def _smart_ask_clarify(
+        self,
+        *,
+        message: discord.Message,
+        status_message: discord.Message | None,
+        text: str,
+        model_req: str | None,
+        project_id: str | None,
+        candidate_refs: list[str],
+        correlation_id: str,
+        reason: str,
+    ) -> None:
+        from maestro.vema.session_query import resolve_thread_id_from_ref
+
+        choices: list[tuple[int, str]] = []
+        thread_ids: list[int] = []
+        for ref in candidate_refs:
+            tid = resolve_thread_id_from_ref(self.sessions, ref)
+            if tid is None:
+                continue
+            rec = self.sessions.get_active(tid)
+            if rec is None or int(rec.owner_id) != int(message.author.id):
+                continue
+            purpose = ""
+            if rec.session_summary and rec.session_summary.purpose:
+                purpose = rec.session_summary.purpose
+            label = (purpose or rec.thread_name or f"#{tid}")[:72]
+            choices.append((tid, label))
+            thread_ids.append(tid)
+
+        if not choices:
+            await _nl_edit_or_reply(
+                message,
+                status_message,
+                "Smart Session clarify empty · creating new…",
+            )
+            await self._start_persist_session(
+                user=message.author,
+                text=text,
+                notify_message=status_message,
+                source="nl-persist",
+                source_message=message,
+                guild_id=getattr(message.guild, "id", None),
+                cursor_model=model_req,
+            )
+            return
+
+        pending = ClarifyPending(
+            owner_id=int(message.author.id),
+            request_text=text,
+            project_id=project_id,
+            candidate_thread_ids=thread_ids,
+            origin_channel_id=int(message.channel.id),
+            guild_id=getattr(message.guild, "id", None),
+            cursor_model=model_req,
+            correlation_id=correlation_id,
+        )
+        token = self.smart_clarify.put(pending)
+        view = SmartClarifyView(self, token=token, choices=choices)
+        body = (
+            "**Which session?** Pick one, or **New session**.\n"
+            f"corr `{correlation_id}` · {reason[:80]}"
+        )
+        try:
+            if status_message is not None:
+                await status_message.edit(content=body, view=view)
+            else:
+                await message.reply(body, view=view, mention_author=False)
+        except discord.HTTPException as e:
+            logger.warning("smart clarify post failed: %s", e)
+            self.smart_clarify.discard(token)
+            await self._start_persist_session(
+                user=message.author,
+                text=text,
+                notify_message=status_message,
+                source="nl-persist",
+                source_message=message,
+                guild_id=getattr(message.guild, "id", None),
+                cursor_model=model_req,
+            )
+
+    async def _smart_clarify_choice(
+        self,
+        interaction: discord.Interaction,
+        *,
+        token: str,
+        thread_id: int | None,
+        create_new: bool,
+    ) -> None:
+        pending = self.smart_clarify.pop(token)
+        if pending is None:
+            await interaction.response.send_message(
+                "Clarify expired · send the request again.",
+                ephemeral=True,
+            )
+            return
+        user = interaction.user
+        if int(user.id) != int(pending.owner_id):
+            self.smart_clarify.put(pending)
+            await interaction.response.send_message(
+                "Only the operator who started this can choose.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer()
+        status_message = interaction.message
+        try:
+            if status_message is not None:
+                await status_message.edit(view=None)
+        except discord.HTTPException:
+            pass
+
+        if create_new or thread_id is None:
+            await self._start_persist_session(
+                user=user,
+                text=pending.request_text,
+                notify_message=status_message,
+                source="nl-persist-clarify-create",
+                guild_id=pending.guild_id,
+                cursor_model=pending.cursor_model,
+            )
+            return
+
+        rec = self.sessions.get_active(int(thread_id))
+        if rec is None or int(rec.owner_id) != int(user.id):
+            if status_message is not None:
+                try:
+                    await status_message.edit(
+                        content="Session gone · creating new…"
+                    )
+                except discord.HTTPException:
+                    pass
+            await self._start_persist_session(
+                user=user,
+                text=pending.request_text,
+                notify_message=status_message,
+                source="nl-persist-clarify-create",
+                guild_id=pending.guild_id,
+                cursor_model=pending.cursor_model,
+            )
+            return
+
+        thread = self.get_channel(int(thread_id))
+        if thread is None:
+            try:
+                thread = await self.fetch_channel(int(thread_id))
+            except discord.HTTPException:
+                thread = None
+        if not isinstance(thread, discord.Thread):
+            await self._start_persist_session(
+                user=user,
+                text=pending.request_text,
+                notify_message=status_message,
+                source="nl-persist-clarify-create",
+                guild_id=pending.guild_id,
+                cursor_model=pending.cursor_model,
+            )
+            return
+
+        job = annotate_external_route(pending.request_text)
+        status, pos, job_id = await self.thread_queues.enqueue(
+            int(thread_id), job
+        )
+        purpose = ""
+        if rec.session_summary and rec.session_summary.purpose:
+            purpose = rec.session_summary.purpose[:80]
+        line = (
+            f"**Resumed** {thread.mention}"
+            + (f" · `{purpose}`" if purpose else "")
+            + f" · `{status}`"
+            + (f" · queue `{pos}`" if status == "queued" else "")
+            + f" · corr `{pending.correlation_id}`"
+        )
+        if status_message is not None:
+            try:
+                await status_message.edit(content=line)
+            except discord.HTTPException:
+                pass
+        logger.info(
+            "smart_session clarify resume thread=%s status=%s job=%s corr=%s",
+            thread_id,
+            status,
+            job_id,
+            pending.correlation_id,
+        )
+
     async def _start_persist_session(
         self,
         *,
@@ -5237,34 +5617,18 @@ class MaestroBot(discord.Client):
                 if isinstance(model_arg, str) and model_arg.strip()
                 else None
             )
-            # Smart Session Resolver: shadow/active. Explicit /ca_persist slash
-            # bypasses this (source=slash). Active resume not fully wired yet —
-            # shadow logs only; active currently logs + still creates (safe).
+            # Smart Session Resolver on NL only. Explicit /ca_persist slash bypasses.
             ss_mode = (self.settings.smart_session_mode or "off").casefold()
             if ss_mode in {"shadow", "active"} and text:
-                try:
-                    proj = self._resolve_project(text)
-                    decision = resolve_shadow(
-                        self.sessions,
-                        owner_id=int(message.author.id),
-                        request_text=text,
-                        project_id=proj.id if proj is not None else None,
-                        settings=SmartSessionSettings(
-                            metadata_enabled=self.settings.smart_session_metadata_enabled,
-                            request_summary_on_first_turn=self.settings.smart_session_request_summary,
-                            mode=ss_mode,
-                            max_candidates=self.settings.smart_session_max_candidates,
-                            expand_candidates=self.settings.smart_session_expand_candidates,
-                        ),
-                    )
-                    logger.info(
-                        "smart_session %s nl-persist user=%s payload=%s",
-                        ss_mode,
-                        message.author.id,
-                        decision_log_payload(decision),
-                    )
-                except Exception:
-                    logger.exception("smart_session shadow resolve failed")
+                handled = await self._nl_smart_session_route(
+                    message=message,
+                    text=text,
+                    status_message=status_message,
+                    model_req=model_req,
+                    mode=ss_mode,
+                )
+                if handled:
+                    return
             if status_message is None:
                 status_message = await message.reply(
                     "Creating persist session…", mention_author=False

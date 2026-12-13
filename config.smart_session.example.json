@@ -2,8 +2,12 @@
   "smart_session": {
     "metadata_enabled": true,
     "request_summary_on_first_turn": true,
-    "mode": "shadow",
+    "mode": "off",
     "max_candidates": 5,
-    "expand_candidates": 10
+    "expand_candidates": 10,
+    "gemma_model": "gemma4:latest",
+    "gemma_timeout_s": 25,
+    "cursor_fallback_enabled": true,
+    "cursor_fallback_timeout_s": 90
   }
 }

@@ -1,25 +1,36 @@
 """Smart Session Resolver — native resume/create/clarify for NL ca_persist.
 
-Stage A/C scaffolding: metadata-aware Python preselection + decision schema +
-shadow logging. Live routing stays off until ``smart_session.mode`` allows it.
+Python ranks candidates; Gemma 4 decides; Cursor ephemeral is fallback.
+``smart_session.mode``: off | shadow | active. Shadow never executes.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field
+import time
+import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Awaitable, Callable, Literal
 
 from maestro.sessions import SessionRecord, SessionStore
-from maestro.vema.session_query import opaque_session_ref
+from maestro.vema.session_query import opaque_session_ref, resolve_thread_id_from_ref
 
 logger = logging.getLogger(__name__)
 
 DecisionKind = Literal["resume", "create", "clarify", "skip"]
 
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9_\-]{1,47}", re.IGNORECASE)
+
+EXTERNAL_ROUTE_ANNOTATION = (
+    "### External route (Smart Session)\n"
+    "This message was routed into this existing persist thread from outside "
+    "(NL @Maestro / Smart Session Resolver). Account for work already done in "
+    "this Cursor chat before repeating actions. Do not restart the same task "
+    "from scratch unless the operator explicitly asks.\n\n"
+    "### Operator request\n"
+)
 
 
 @dataclass(frozen=True)
@@ -32,10 +43,15 @@ class SmartSessionSettings:
     request_summary_on_first_turn: bool = True
     #: off | shadow | active
     mode: str = "off"
-    #: Max candidates passed to a future Gemma step / shadow log.
+    #: Max candidates passed to Gemma / shadow log.
     max_candidates: int = 5
     #: Soft expansion when top score is weak.
     expand_candidates: int = 10
+    #: Ollama model id for semantic resolve.
+    gemma_model: str = "gemma4:latest"
+    gemma_timeout_s: float = 25.0
+    cursor_fallback_enabled: bool = True
+    cursor_fallback_timeout_s: float = 90.0
 
 
 def parse_smart_session_settings(raw: object) -> SmartSessionSettings:
@@ -46,6 +62,15 @@ def parse_smart_session_settings(raw: object) -> SmartSessionSettings:
         mode = "off"
     max_c = int(raw.get("max_candidates") or 5)
     exp = int(raw.get("expand_candidates") or 10)
+    gemma_model = str(raw.get("gemma_model") or "gemma4:latest").strip() or "gemma4:latest"
+    try:
+        gemma_timeout = float(raw.get("gemma_timeout_s") or 25.0)
+    except (TypeError, ValueError):
+        gemma_timeout = 25.0
+    try:
+        cursor_timeout = float(raw.get("cursor_fallback_timeout_s") or 90.0)
+    except (TypeError, ValueError):
+        cursor_timeout = 90.0
     return SmartSessionSettings(
         metadata_enabled=bool(raw.get("metadata_enabled", True)),
         request_summary_on_first_turn=bool(
@@ -54,6 +79,10 @@ def parse_smart_session_settings(raw: object) -> SmartSessionSettings:
         mode=mode,
         max_candidates=max(1, min(20, max_c)),
         expand_candidates=max(1, min(40, exp)),
+        gemma_model=gemma_model,
+        gemma_timeout_s=max(5.0, min(120.0, gemma_timeout)),
+        cursor_fallback_enabled=bool(raw.get("cursor_fallback_enabled", True)),
+        cursor_fallback_timeout_s=max(15.0, min(300.0, cursor_timeout)),
     )
 
 
@@ -80,6 +109,33 @@ class ResolveDecision:
     reason: str = ""
     shadow: bool = False
     candidates: tuple[SessionCandidate, ...] = ()
+    source: str = "python"  # python | gemma | cursor | safe_fallback
+
+
+@dataclass(frozen=True)
+class StageLatency:
+    rank_s: float = 0.0
+    gemma_s: float = 0.0
+    cursor_s: float = 0.0
+    total_s: float = 0.0
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    """Full resolve outcome for shadow logging or active execution."""
+
+    correlation_id: str
+    decision: ResolveDecision
+    latencies: StageLatency
+    gemma_raw: str = ""
+    cursor_raw: str = ""
+    validation_errors: tuple[str, ...] = ()
+    production_behavior: str = "create"  # what Discord will still do in shadow
+    fallback_used: bool = False
+
+
+def annotate_external_route(user_text: str) -> str:
+    return EXTERNAL_ROUTE_ANNOTATION + (user_text or "").strip()
 
 
 def _tokens(text: str) -> set[str]:
@@ -263,7 +319,7 @@ def resolve_shadow(
     project_id: str | None,
     settings: SmartSessionSettings,
 ) -> ResolveDecision:
-    """Compute a decision for logging only (shadow) or future active routing."""
+    """Python-only shadow helper (offline / unit). Prefer ``resolve_pipeline`` live."""
     cands = rank_session_candidates(
         store,
         owner_id=owner_id,
@@ -281,17 +337,317 @@ def resolve_shadow(
         reason=decision.reason,
         shadow=True,
         candidates=tuple(cands),
+        source="python",
     )
 
 
-def decision_log_payload(decision: ResolveDecision) -> dict[str, Any]:
-    return {
+def validate_decision(
+    store: SessionStore,
+    decision: ResolveDecision,
+    *,
+    owner_id: int,
+) -> tuple[ResolveDecision, list[str]]:
+    """Re-check ownership / active status. Invalid resume → create (safe)."""
+    errors: list[str] = []
+    if decision.decision != "resume":
+        if decision.decision == "clarify":
+            kept: list[str] = []
+            for ref in decision.candidate_refs:
+                tid = resolve_thread_id_from_ref(store, ref)
+                if tid is None:
+                    errors.append(f"missing_ref:{ref}")
+                    continue
+                rec = store.get(tid)
+                if rec is None or rec.status != "active":
+                    errors.append(f"inactive_ref:{ref}")
+                    continue
+                if int(rec.owner_id) != int(owner_id):
+                    errors.append(f"owner_mismatch:{ref}")
+                    continue
+                kept.append(ref)
+            if not kept:
+                errors.append("clarify_empty_after_validate")
+                return (
+                    ResolveDecision(
+                        decision="create",
+                        reason="clarify_refs_invalid",
+                        candidates=decision.candidates,
+                        source=decision.source,
+                        shadow=decision.shadow,
+                    ),
+                    errors,
+                )
+            return (
+                ResolveDecision(
+                    decision="clarify",
+                    candidate_refs=tuple(kept),
+                    reason=decision.reason,
+                    candidates=decision.candidates,
+                    source=decision.source,
+                    shadow=decision.shadow,
+                ),
+                errors,
+            )
+        return decision, errors
+
+    ref = decision.session_ref
+    if not ref:
+        errors.append("resume_missing_ref")
+        return (
+            ResolveDecision(
+                decision="create",
+                reason="resume_missing_ref",
+                candidates=decision.candidates,
+                source=decision.source,
+                shadow=decision.shadow,
+            ),
+            errors,
+        )
+    tid = resolve_thread_id_from_ref(store, ref)
+    if tid is None:
+        errors.append(f"unknown_ref:{ref}")
+        return (
+            ResolveDecision(
+                decision="create",
+                reason="resume_unknown_ref",
+                candidates=decision.candidates,
+                source=decision.source,
+                shadow=decision.shadow,
+            ),
+            errors,
+        )
+    rec = store.get(tid)
+    if rec is None or rec.status != "active":
+        errors.append(f"inactive_thread:{tid}")
+        return (
+            ResolveDecision(
+                decision="create",
+                reason="resume_inactive",
+                candidates=decision.candidates,
+                source=decision.source,
+                shadow=decision.shadow,
+            ),
+            errors,
+        )
+    if int(rec.owner_id) != int(owner_id):
+        errors.append(f"owner_mismatch:{tid}")
+        return (
+            ResolveDecision(
+                decision="create",
+                reason="resume_owner_mismatch",
+                candidates=decision.candidates,
+                source=decision.source,
+                shadow=decision.shadow,
+            ),
+            errors,
+        )
+    # Never resume legacy rows without purpose (title is not authoritative).
+    purpose = ""
+    if rec.session_summary is not None:
+        purpose = (rec.session_summary.purpose or "").strip()
+    if not purpose:
+        errors.append(f"resume_no_purpose:{tid}")
+        return (
+            ResolveDecision(
+                decision="create",
+                reason="resume_rejected_no_purpose",
+                candidates=decision.candidates,
+                source=decision.source,
+                shadow=decision.shadow,
+            ),
+            errors,
+        )
+    return (
+        ResolveDecision(
+            decision="resume",
+            session_ref=ref,
+            thread_id=int(tid),
+            reason=decision.reason,
+            candidates=decision.candidates,
+            source=decision.source,
+            shadow=decision.shadow,
+        ),
+        errors,
+    )
+
+
+CursorAgentCaller = Callable[[str], Awaitable[Any]]
+
+
+async def resolve_pipeline(
+    store: SessionStore,
+    *,
+    owner_id: int,
+    request_text: str,
+    project_id: str | None,
+    settings: SmartSessionSettings,
+    ollama_base_url: str,
+    ollama_api_key: str,
+    cursor_caller: CursorAgentCaller | None = None,
+    shadow: bool = False,
+    skip_llm: bool = False,
+) -> PipelineResult:
+    """Rank → Gemma → optional Cursor fallback → validate.
+
+    ``skip_llm`` forces Python heuristic only (offline eval / tests).
+    """
+    from maestro.smart_session_llm import cursor_resolve_via_agent, gemma_resolve
+
+    correlation_id = uuid.uuid4().hex[:12]
+    t0 = time.monotonic()
+    rank_t0 = time.monotonic()
+    cands = rank_session_candidates(
+        store,
+        owner_id=owner_id,
+        request_text=request_text,
+        project_id=project_id,
+        max_candidates=settings.max_candidates,
+        expand_if_weak=settings.expand_candidates,
+    )
+    rank_s = time.monotonic() - rank_t0
+    gemma_s = 0.0
+    cursor_s = 0.0
+    gemma_raw = ""
+    cursor_raw = ""
+    fallback_used = False
+    validation_errors: list[str] = []
+
+    if not cands:
+        decision = ResolveDecision(
+            decision="create",
+            reason="no_eligible_sessions",
+            candidates=(),
+            source="python",
+            shadow=shadow,
+        )
+        return PipelineResult(
+            correlation_id=correlation_id,
+            decision=decision,
+            latencies=StageLatency(
+                rank_s=rank_s,
+                total_s=time.monotonic() - t0,
+            ),
+            production_behavior="create",
+        )
+
+    decision: ResolveDecision | None = None
+
+    if skip_llm:
+        decision = heuristic_decision(cands, request_text=request_text)
+        decision = ResolveDecision(
+            decision=decision.decision,
+            session_ref=decision.session_ref,
+            thread_id=decision.thread_id,
+            candidate_refs=decision.candidate_refs,
+            reason=decision.reason,
+            candidates=tuple(cands),
+            source="python",
+            shadow=shadow,
+        )
+    else:
+        gemma_dec, gemma_s, gemma_raw = await gemma_resolve(
+            request_text=request_text,
+            candidates=cands,
+            base_url=ollama_base_url,
+            api_key=ollama_api_key,
+            model=settings.gemma_model,
+            timeout_s=settings.gemma_timeout_s,
+        )
+        if gemma_dec is not None:
+            decision = ResolveDecision(
+                decision=gemma_dec.decision,
+                session_ref=gemma_dec.session_ref,
+                thread_id=gemma_dec.thread_id,
+                candidate_refs=gemma_dec.candidate_refs,
+                reason=gemma_dec.reason,
+                candidates=tuple(cands),
+                source="gemma",
+                shadow=shadow,
+            )
+        elif settings.cursor_fallback_enabled and cursor_caller is not None:
+            fallback_used = True
+            cursor_dec, cursor_s, cursor_raw = await cursor_resolve_via_agent(
+                call_agent=cursor_caller,
+                request_text=request_text,
+                candidates=cands,
+            )
+            if cursor_dec is not None:
+                decision = ResolveDecision(
+                    decision=cursor_dec.decision,
+                    session_ref=cursor_dec.session_ref,
+                    thread_id=cursor_dec.thread_id,
+                    candidate_refs=cursor_dec.candidate_refs,
+                    reason=cursor_dec.reason,
+                    candidates=tuple(cands),
+                    source="cursor",
+                    shadow=shadow,
+                )
+
+        if decision is None:
+            # Safe: never invent a resume when both LLMs fail.
+            top_refs = tuple(c.session_ref for c in cands[:3] if c.purpose)
+            if len(top_refs) >= 2:
+                decision = ResolveDecision(
+                    decision="clarify",
+                    candidate_refs=top_refs,
+                    reason="llm_unavailable_ambiguous",
+                    candidates=tuple(cands),
+                    source="safe_fallback",
+                    shadow=shadow,
+                )
+            else:
+                decision = ResolveDecision(
+                    decision="create",
+                    reason="llm_unavailable_safe_create",
+                    candidates=tuple(cands),
+                    source="safe_fallback",
+                    shadow=shadow,
+                )
+
+    decision, validation_errors = validate_decision(
+        store, decision, owner_id=owner_id
+    )
+    decision = ResolveDecision(
+        decision=decision.decision,
+        session_ref=decision.session_ref,
+        thread_id=decision.thread_id,
+        candidate_refs=decision.candidate_refs,
+        reason=decision.reason,
+        candidates=tuple(cands),
+        source=decision.source,
+        shadow=shadow,
+    )
+
+    return PipelineResult(
+        correlation_id=correlation_id,
+        decision=decision,
+        latencies=StageLatency(
+            rank_s=rank_s,
+            gemma_s=gemma_s,
+            cursor_s=cursor_s,
+            total_s=time.monotonic() - t0,
+        ),
+        gemma_raw=gemma_raw[:500],
+        cursor_raw=cursor_raw[:500],
+        validation_errors=tuple(validation_errors),
+        production_behavior="create" if shadow else decision.decision,
+        fallback_used=fallback_used,
+    )
+
+
+def decision_log_payload(
+    decision: ResolveDecision,
+    *,
+    pipeline: PipelineResult | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "decision": decision.decision,
         "session_ref": decision.session_ref,
         "thread_id": decision.thread_id,
         "candidate_refs": list(decision.candidate_refs),
         "reason": decision.reason,
         "shadow": decision.shadow,
+        "source": decision.source,
         "candidates": [
             {
                 "ref": c.session_ref,
@@ -304,3 +660,49 @@ def decision_log_payload(decision: ResolveDecision) -> dict[str, Any]:
             for c in decision.candidates[:10]
         ],
     }
+    if pipeline is not None:
+        payload["correlation_id"] = pipeline.correlation_id
+        payload["latencies"] = {
+            "rank_s": round(pipeline.latencies.rank_s, 3),
+            "gemma_s": round(pipeline.latencies.gemma_s, 3),
+            "cursor_s": round(pipeline.latencies.cursor_s, 3),
+            "total_s": round(pipeline.latencies.total_s, 3),
+        }
+        payload["fallback_used"] = pipeline.fallback_used
+        payload["validation_errors"] = list(pipeline.validation_errors)
+        payload["production_behavior"] = pipeline.production_behavior
+        payload["candidate_count"] = len(decision.candidates)
+    return payload
+
+
+def settings_from_bot(settings: Any) -> SmartSessionSettings:
+    """Build SmartSessionSettings from Maestro Settings object."""
+    return SmartSessionSettings(
+        metadata_enabled=bool(
+            getattr(settings, "smart_session_metadata_enabled", True)
+        ),
+        request_summary_on_first_turn=bool(
+            getattr(settings, "smart_session_request_summary", True)
+        ),
+        mode=str(getattr(settings, "smart_session_mode", "off") or "off"),
+        max_candidates=int(
+            getattr(settings, "smart_session_max_candidates", 5) or 5
+        ),
+        expand_candidates=int(
+            getattr(settings, "smart_session_expand_candidates", 10) or 10
+        ),
+        gemma_model=str(
+            getattr(settings, "smart_session_gemma_model", "gemma4:latest")
+            or "gemma4:latest"
+        ),
+        gemma_timeout_s=float(
+            getattr(settings, "smart_session_gemma_timeout_s", 25.0) or 25.0
+        ),
+        cursor_fallback_enabled=bool(
+            getattr(settings, "smart_session_cursor_fallback_enabled", True)
+        ),
+        cursor_fallback_timeout_s=float(
+            getattr(settings, "smart_session_cursor_fallback_timeout_s", 90.0)
+            or 90.0
+        ),
+    )

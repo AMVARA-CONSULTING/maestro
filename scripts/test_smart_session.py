@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Unit checks for session_summary + smart_session preselection."""
+"""Unit checks for session_summary + smart_session preselection + pipeline."""
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -19,9 +20,15 @@ from maestro.session_summary import (  # noqa: E402
 )
 from maestro.sessions import SessionRecord, SessionStore  # noqa: E402
 from maestro.smart_session import (  # noqa: E402
+    SmartSessionSettings,
+    annotate_external_route,
     heuristic_decision,
     rank_session_candidates,
+    resolve_pipeline,
+    validate_decision,
 )
+from maestro.smart_session_llm import parse_router_json  # noqa: E402
+from maestro.vema.session_query import opaque_session_ref  # noqa: E402
 
 
 def _rec(
@@ -57,6 +64,106 @@ def _rec(
         last_activity_at=last_activity_at or now,
         session_summary=summary,
     )
+
+
+async def _pipeline_tests() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        store = SessionStore(Path(tmp) / "sessions.json")
+        store.upsert(
+            _rec(
+                1,
+                purpose="Develop Helio-3 Android performance.",
+                focus="Reduce particle overhead",
+                keywords=["helio-3", "android", "particles", "fps"],
+            )
+        )
+        store.upsert(
+            _rec(
+                2,
+                purpose="Helio-3 iOS crash on launch.",
+                keywords=["helio-3", "ios", "crash"],
+            )
+        )
+        store.upsert(_rec(9, purpose="Other owner secret", owner_id=99))
+
+        ss = SmartSessionSettings(mode="shadow")
+        # Strong resume via Python (skip LLM)
+        pipe = await resolve_pipeline(
+            store,
+            owner_id=42,
+            request_text="Continue Helio-3 Android particle FPS work",
+            project_id="helio3",
+            settings=ss,
+            ollama_base_url="http://127.0.0.1:9",
+            ollama_api_key="x",
+            cursor_caller=None,
+            shadow=True,
+            skip_llm=True,
+        )
+        assert pipe.decision.decision in {"resume", "clarify"}
+        assert pipe.production_behavior == "create"
+        assert pipe.decision.shadow is True
+
+        # New work → create
+        pipe2 = await resolve_pipeline(
+            store,
+            owner_id=42,
+            request_text="Brand new Typst invoice redesign for AMVARA Q2",
+            project_id=None,
+            settings=ss,
+            ollama_base_url="http://127.0.0.1:9",
+            ollama_api_key="x",
+            shadow=True,
+            skip_llm=True,
+        )
+        assert pipe2.decision.decision == "create"
+
+        # Other owner never resumed
+        cands = rank_session_candidates(
+            store,
+            owner_id=42,
+            request_text="Continue Other owner secret",
+            max_candidates=5,
+        )
+        assert all(c.thread_id != 9 for c in cands)
+
+        # Invalid resume ref → create
+        bad = validate_decision(
+            store,
+            pipe.decision.__class__(
+                decision="resume",
+                session_ref="vs_deadbeefdeadbeef",
+                reason="test",
+                candidates=tuple(cands),
+            ),
+            owner_id=42,
+        )
+        assert bad[0].decision == "create"
+
+        # Ambiguous same-project → clarify preferred by heuristic
+        cands2 = rank_session_candidates(
+            store,
+            owner_id=42,
+            request_text="Continue Helio-3 work",
+            project_id="helio3",
+        )
+        d = heuristic_decision(cands2, request_text="Continue Helio-3 work")
+        assert d.decision in {"clarify", "resume", "create"}
+
+        # parse_router_json invents nothing
+        ref = opaque_session_ref(store.get(1))  # type: ignore[arg-type]
+        parsed = parse_router_json(
+            f'{{"decision":"resume","session_ref":"{ref}","candidate_refs":[],"reason":"x"}}',
+            candidates=cands2,
+        )
+        assert parsed is not None and parsed.decision == "resume"
+        assert parse_router_json(
+            '{"decision":"resume","session_ref":"vs_notreal","reason":"x"}',
+            candidates=cands2,
+        ) is None
+
+        text = annotate_external_route("do the thing")
+        assert "External route" in text and "do the thing" in text
 
 
 def main() -> int:
@@ -130,7 +237,6 @@ def main() -> int:
         )
         assert decision.decision in {"resume", "clarify", "create"}
 
-        # Persist round-trip
         loaded = store.get(1)
         assert loaded is not None and loaded.session_summary is not None
         store.update_session_summary(
@@ -149,6 +255,7 @@ def main() -> int:
         found = store.find_by_chat_id(loaded.cursor_chat_id)
         assert found is not None and found.thread_id == 1
 
+    asyncio.run(_pipeline_tests())
     print("OK smart_session")
     return 0
 

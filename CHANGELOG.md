@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.31] - 2026-12-13
+
+- Smart Session Resolver complete for UAT: Gemma 4 structured decide, Cursor ephemeral fallback, full shadow pipeline logging, active resume/clarify (Discord buttons + ThreadQueue enqueue with external-route provenance). Backfill `--apply`/`--dry-run` (metadata+Gemma, no Cursor resume). Offline eval CLI. Default mode remains `off`. UAT guide: `docs/smart-session-uat.md`.
+
 ## [0.6.30] - 2026-12-13
 
 - Smart Session Resolver Stage A/B: `session_summary` on persist sessions, Cursor sidecar strip/persist, Python candidate rank + shadow logging for NL `ca_persist` (`smart_session.mode` off|shadow|active). Active resume UX and Gemma decide still pending.

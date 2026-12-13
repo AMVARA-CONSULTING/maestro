@@ -117,6 +117,10 @@ class Settings:
     smart_session_mode: str = "off"
     smart_session_max_candidates: int = 5
     smart_session_expand_candidates: int = 10
+    smart_session_gemma_model: str = "gemma4:latest"
+    smart_session_gemma_timeout_s: float = 25.0
+    smart_session_cursor_fallback_enabled: bool = True
+    smart_session_cursor_fallback_timeout_s: float = 90.0
 
     @property
     def allowed_user_id(self) -> int:
@@ -636,6 +640,26 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         smart_session_expand_candidates = 10
     smart_session_max_candidates = max(1, min(20, smart_session_max_candidates))
     smart_session_expand_candidates = max(1, min(40, smart_session_expand_candidates))
+    smart_session_gemma_model = (
+        str(ss_cfg.get("gemma_model") or "gemma4:latest").strip() or "gemma4:latest"
+    )
+    try:
+        smart_session_gemma_timeout_s = float(ss_cfg.get("gemma_timeout_s") or 25.0)
+    except (TypeError, ValueError):
+        smart_session_gemma_timeout_s = 25.0
+    smart_session_gemma_timeout_s = max(5.0, min(120.0, smart_session_gemma_timeout_s))
+    smart_session_cursor_fallback_enabled = bool(
+        ss_cfg.get("cursor_fallback_enabled", True)
+    )
+    try:
+        smart_session_cursor_fallback_timeout_s = float(
+            ss_cfg.get("cursor_fallback_timeout_s") or 90.0
+        )
+    except (TypeError, ValueError):
+        smart_session_cursor_fallback_timeout_s = 90.0
+    smart_session_cursor_fallback_timeout_s = max(
+        15.0, min(300.0, smart_session_cursor_fallback_timeout_s)
+    )
     env_ss_mode = (os.environ.get("MAESTRO_SMART_SESSION_MODE") or "").strip().casefold()
     if env_ss_mode in {"off", "shadow", "active"}:
         smart_session_mode = env_ss_mode
@@ -755,4 +779,8 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         smart_session_mode=smart_session_mode,
         smart_session_max_candidates=smart_session_max_candidates,
         smart_session_expand_candidates=smart_session_expand_candidates,
+        smart_session_gemma_model=smart_session_gemma_model,
+        smart_session_gemma_timeout_s=smart_session_gemma_timeout_s,
+        smart_session_cursor_fallback_enabled=smart_session_cursor_fallback_enabled,
+        smart_session_cursor_fallback_timeout_s=smart_session_cursor_fallback_timeout_s,
     )

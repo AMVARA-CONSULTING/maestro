@@ -232,6 +232,22 @@ def main() -> int:
         assert all(c.thread_id != 9 for c in cands)
         assert cands[0].thread_id == 1, [c.thread_id for c in cands]
 
+        excluded = _rec(
+            4,
+            purpose="Develop Helio-3 Android performance.",
+            keywords=["helio-3", "android", "particles"],
+        )
+        excluded.smart_session_exclude = True
+        store.upsert(excluded)
+        cands_ex = rank_session_candidates(
+            store,
+            owner_id=42,
+            request_text="Continue Helio-3 Android particle FPS work",
+            project_id="helio3",
+            max_candidates=5,
+        )
+        assert all(c.thread_id != 4 for c in cands_ex)
+
         decision = heuristic_decision(
             cands, request_text="Continue Helio-3 Android particle FPS work"
         )

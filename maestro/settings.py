@@ -118,7 +118,7 @@ class Settings:
     smart_session_max_candidates: int = 5
     smart_session_expand_candidates: int = 10
     smart_session_gemma_model: str = "gemma4:latest"
-    smart_session_gemma_timeout_s: float = 25.0
+    smart_session_gemma_timeout_s: float = 20.0
     smart_session_cursor_fallback_enabled: bool = True
     smart_session_cursor_fallback_timeout_s: float = 90.0
 
@@ -644,9 +644,9 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         str(ss_cfg.get("gemma_model") or "gemma4:latest").strip() or "gemma4:latest"
     )
     try:
-        smart_session_gemma_timeout_s = float(ss_cfg.get("gemma_timeout_s") or 25.0)
+        smart_session_gemma_timeout_s = float(ss_cfg.get("gemma_timeout_s") or 20.0)
     except (TypeError, ValueError):
-        smart_session_gemma_timeout_s = 25.0
+        smart_session_gemma_timeout_s = 20.0
     smart_session_gemma_timeout_s = max(5.0, min(120.0, smart_session_gemma_timeout_s))
     smart_session_cursor_fallback_enabled = bool(
         ss_cfg.get("cursor_fallback_enabled", True)

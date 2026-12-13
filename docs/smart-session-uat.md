@@ -1,6 +1,6 @@
 # Smart Session Resolver — UAT (manual Shadow)
 
-Production default remains **`mode: off`** until you flip Shadow yourself. This guide is for your acceptance tests after **v0.6.31+**.
+Production stays in **`mode: shadow`** for UAT (still creates; never executes resume/clarify). This guide is for acceptance after **v0.6.34+**.
 
 ## A. Setup
 
@@ -16,7 +16,7 @@ In `config.json`:
   "max_candidates": 5,
   "expand_candidates": 10,
   "gemma_model": "gemma4:latest",
-  "gemma_timeout_s": 25,
+  "gemma_timeout_s": 20,
   "cursor_fallback_enabled": true,
   "cursor_fallback_timeout_s": 90
 }
@@ -26,7 +26,7 @@ Or env only: `MAESTRO_SMART_SESSION_MODE=shadow`.
 
 ### 2. Restart
 
-Runtime code changed → run **`/restart_maestro`** once after deploy so the bot loads v0.6.31+.
+Runtime code changed → run **`/restart_maestro`** once after deploy so the bot loads v0.6.34+.
 
 ### 3. Inspect logs
 
@@ -88,25 +88,32 @@ asyncio.run(main())
 
 ## B. Five Shadow scenarios
 
-In Shadow Mode the **proposed** decision is logged; Discord **still creates a new persist thread**.
+In Shadow Mode the **proposed** decision is logged and Discord gets a short **Shadow · would …** ack; Discord **still creates a new persist thread**.
 
-| # | Send to @Maestro | Resolver should | Shadow actually does | Confirm in log | Failure |
-|---|------------------|-----------------|----------------------|----------------|---------|
-| 1 | Continue work that matches an existing session purpose/keywords | `resume` + that `session_ref` | Creates **new** thread | `decision":"resume"` + matching `thread_id` | Wrong thread / create when clear resume |
-| 2 | Completely new durable task (new topic) | `create` | Creates new thread | `decision":"create"` | False resume |
-| 3 | Vague continue with 2+ plausible sessions | `clarify` | Creates new thread | `decision":"clarify"` + `candidate_refs` | Blind resume |
-| 4 | Same project, different task | `create` or `clarify` (not the other task's resume) | Creates new thread | Not a resume of the wrong purpose | Cross-task resume |
-| 5 | Continue older session after a newer unrelated one | `resume` older (or clarify) | Creates new thread | `session_ref` / `thread_id` of older | Always picks newest |
+Do not assume "sounds like a new chat" means create. Operators may not know a matching session exists. Explicitly different work → create; ambiguous → clarify.
+
+1. Match existing purpose/keywords (even with fresh wording) → expect log `resume` + that thread; Shadow still creates.
+2. Completely new durable task → expect `create`.
+3. Vague continue with 2+ plausible sessions → expect `clarify`.
+4. Same project, different task → `create` or `clarify` (not the wrong purpose).
+5. Continue older session after a newer unrelated one → `resume` older or clarify (not always newest).
 
 **Critical:** any **false resume** in the log is an acceptance failure even though Shadow did not execute it.
+
+Offline live prompts:
+
+```bash
+.venv/bin/python scripts/smart_session_eval.py --self-check --with-gemma --live
+```
 
 ## C. Acceptance criteria
 
 - False resume rate on your labeled set: **0** for clear negatives.
-- Shadow never executes resume/clarify (every NL persist still creates).
+- Shadow never executes resume/clarify (every NL persist still creates); status shows Shadow ack.
 - Offline `--self-check` (Python) passes.
-- With Gemma available, `--with-gemma` should not crash; note accuracy/latency from printed `t=` and `src=`.
+- With Gemma available, `--with-gemma` should return valid JSON decisions once warm (~1–2s); cold load may be slower then retry.
 - Fallback: if Gemma down, payload `source` may be `safe_fallback` / `cursor`; still no wrong resume execution in shadow.
+- Accidental Shadow test threads stay in history with `smart_session_exclude: true` (not ranked).
 
 Do not invent latency SLOs — record what you measure on this host.
 

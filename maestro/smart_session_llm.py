@@ -16,9 +16,16 @@ logger = logging.getLogger(__name__)
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
+# Keep the model resident between NL resolves (reduces multi-second cold loads).
+_KEEP_ALIVE = "15m"
+_NUM_PREDICT = 192
+_WARM_TTL_S = 600.0
+_last_warm_mono: float = 0.0
+_last_warm_model: str = ""
+
 _SYSTEM = (
-    "You are Maestro's session router. Choose exactly one decision for where "
-    "an operator request should go. Reply with JSON only, no markdown."
+    "You are Maestro's session router. Output one JSON object only. "
+    "No markdown fences. No prose outside JSON."
 )
 
 
@@ -42,15 +49,23 @@ def _candidate_payload(cands: list[SessionCandidate]) -> list[dict[str, Any]]:
 def build_router_user_prompt(*, request_text: str, candidates: list[SessionCandidate]) -> str:
     return (
         "Decide resume | create | clarify for this operator request.\n"
-        "Rules:\n"
-        "- resume only if one supplied candidate clearly continues the same work.\n"
-        "- create if the request is new persistent work with no fitting session.\n"
-        "- clarify if two or more candidates are plausible, or continuation is unclear.\n"
+        "General principles:\n"
+        "- The operator may be unaware that a matching session already exists. "
+        "Wording that sounds like starting fresh does NOT by itself mean create. "
+        "Always check whether the requested work belongs to an existing candidate "
+        "by purpose/focus/keywords/project meaning.\n"
+        "- resume: exactly one candidate clearly continues the same work/topic.\n"
+        "- create: the request is explicitly different work, or no purposeful "
+        "candidate fits.\n"
+        "- clarify: two or more purposeful candidates are plausible, or the match "
+        "is unclear. Prefer clarify over a wrong resume.\n"
+        "- Same project_id does not mean same session (distinct tasks share projects).\n"
+        "- Distinct catalog meanings must not be collapsed "
+        "(example families: the-lab vs moon vs outreach/octopus).\n"
         "- Never invent session_ref values; only use session_ref from candidates.\n"
-        "- Same project does not mean same session.\n"
-        "- Prefer clarify over a wrong resume.\n"
         "- Never resume a candidate whose purpose is '(no purpose yet)' or empty; "
-        "choose create (or clarify among purposeful candidates only).\n\n"
+        "use create, or clarify among purposeful candidates only.\n"
+        "- reason must be short English.\n\n"
         f"REQUEST:\n{request_text.strip()}\n\n"
         f"CANDIDATES:\n{json.dumps(_candidate_payload(candidates), ensure_ascii=False)}\n\n"
         "JSON schema:\n"
@@ -67,7 +82,6 @@ def parse_router_json(
     text = (raw or "").strip()
     if not text:
         return None
-    # Strip fences if present.
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
@@ -120,13 +134,109 @@ def parse_router_json(
             reason=reason or "gemma_clarify",
             candidates=tuple(candidates),
         )
-    # create
     return ResolveDecision(
         decision="create",
         session_ref=None,
         reason=reason or "gemma_create",
         candidates=tuple(candidates),
     )
+
+
+async def ensure_gemma_ready(
+    *,
+    base_url: str,
+    model: str,
+    timeout_s: float = 60.0,
+    force: bool = False,
+) -> tuple[bool, float]:
+    """Load/warm gemma4 into memory (cold load can exceed resolve timeout)."""
+    global _last_warm_mono, _last_warm_model
+    started = time.monotonic()
+    if (
+        not force
+        and _last_warm_model == model
+        and (started - _last_warm_mono) < _WARM_TTL_S
+    ):
+        return True, 0.0
+    url = f"{base_url.rstrip('/')}/api/chat"
+    payload: dict[str, Any] = {
+        "model": model,
+        "stream": False,
+        "think": False,
+        "keep_alive": _KEEP_ALIVE,
+        "options": {"temperature": 0, "num_predict": 8},
+        "messages": [
+            {"role": "user", "content": 'Reply with JSON only: {"ok":true}'},
+        ],
+    }
+    try:
+        timeout = aiohttp.ClientTimeout(total=max(15.0, float(timeout_s)))
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url, json=payload) as resp:
+                body = await resp.text()
+                ok = resp.status < 400
+                if not ok:
+                    logger.warning(
+                        "gemma warm HTTP %s: %s", resp.status, body[:200]
+                    )
+                else:
+                    _last_warm_mono = time.monotonic()
+                    _last_warm_model = model
+                return ok, time.monotonic() - started
+    except Exception as e:
+        logger.warning(
+            "gemma warm failed: %s: %s", type(e).__name__, e or repr(e)
+        )
+        return False, time.monotonic() - started
+
+
+async def _gemma_chat_once(
+    *,
+    base_url: str,
+    model: str,
+    prompt: str,
+    timeout_s: float,
+) -> tuple[str, dict[str, Any] | None]:
+    url = f"{base_url.rstrip('/')}/api/chat"
+    payload: dict[str, Any] = {
+        "model": model,
+        "stream": False,
+        "format": "json",
+        "think": False,
+        "keep_alive": _KEEP_ALIVE,
+        "options": {
+            "temperature": 0,
+            "top_p": 0.9,
+            "top_k": 20,
+            "num_predict": _NUM_PREDICT,
+        },
+        "messages": [
+            {"role": "system", "content": _SYSTEM},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    timeout = aiohttp.ClientTimeout(total=max(8.0, float(timeout_s)))
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(url, json=payload) as resp:
+            body = await resp.text()
+            if resp.status >= 400:
+                logger.warning(
+                    "gemma resolve HTTP %s: %s", resp.status, body[:300]
+                )
+                return body[:500], None
+            data = json.loads(body)
+    msg = data.get("message") if isinstance(data, dict) else None
+    if isinstance(msg, dict):
+        raw = str(msg.get("content") or "")
+        thinking = str(msg.get("thinking") or msg.get("reasoning") or "")
+        if thinking:
+            logger.info(
+                "gemma resolve ignored thinking_len=%s eval=%s",
+                len(thinking),
+                data.get("eval_count"),
+            )
+        return raw, data if isinstance(data, dict) else None
+    return body, data if isinstance(data, dict) else None
 
 
 async def gemma_resolve(
@@ -136,47 +246,77 @@ async def gemma_resolve(
     base_url: str,
     api_key: str,
     model: str,
-    timeout_s: float = 25.0,
+    timeout_s: float = 20.0,
 ) -> tuple[ResolveDecision | None, float, str]:
-    """Return (decision|None, latency_s, raw_text)."""
+    """Return (decision|None, latency_s, raw_text).
+
+    Uses Ollama native ``/api/chat`` with ``format=json`` and ``think=false``.
+    The OpenAI-compat ``/v1/chat/completions`` path for gemma4 often fills a
+    ``reasoning`` channel and times out with empty ``content``.
+    Cold loads are warmed once; one retry follows a first timeout/empty.
+    """
+    _ = api_key  # unused for native Ollama chat; kept for call-site compatibility
     started = time.monotonic()
     prompt = build_router_user_prompt(
         request_text=request_text, candidates=candidates
     )
-    url = f"{base_url.rstrip('/')}/v1/chat/completions"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key or 'ollama'}",
-    }
-    payload = {
-        "model": model,
-        "temperature": 0,
-        "messages": [
-            {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": prompt},
-        ],
-    }
+    warm_ok, warm_s = await ensure_gemma_ready(
+        base_url=base_url,
+        model=model,
+        timeout_s=max(45.0, float(timeout_s) * 2.0),
+    )
+    if warm_s > 2.0:
+        logger.info("gemma warm ok=%s latency_s=%.3f", warm_ok, warm_s)
+
     raw = ""
-    try:
-        timeout = aiohttp.ClientTimeout(total=max(5.0, float(timeout_s)))
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(url, json=payload, headers=headers) as resp:
-                body = await resp.text()
-                if resp.status >= 400:
-                    logger.warning(
-                        "gemma resolve HTTP %s: %s", resp.status, body[:300]
-                    )
-                    return None, time.monotonic() - started, body[:500]
-                data = json.loads(body)
-        choices = data.get("choices") or []
-        if choices:
-            raw = str((choices[0].get("message") or {}).get("content") or "")
-        else:
-            raw = body
-    except Exception as e:
-        logger.warning("gemma resolve failed: %s", e)
-        return None, time.monotonic() - started, str(e)
+    for attempt in (1, 2):
+        try:
+            raw, data = await _gemma_chat_once(
+                base_url=base_url,
+                model=model,
+                prompt=prompt,
+                timeout_s=timeout_s,
+            )
+            if data is not None:
+                logger.info(
+                    "gemma resolve ok model=%s attempt=%s latency_s=%.3f "
+                    "eval=%s prompt_eval=%s content_len=%s",
+                    model,
+                    attempt,
+                    time.monotonic() - started,
+                    data.get("eval_count"),
+                    data.get("prompt_eval_count"),
+                    len(raw),
+                )
+            if raw.strip():
+                break
+            logger.warning("gemma resolve empty content attempt=%s", attempt)
+            # Empty after a presumed-warm model: force re-warm once.
+            if attempt == 1:
+                await ensure_gemma_ready(
+                    base_url=base_url,
+                    model=model,
+                    timeout_s=max(45.0, float(timeout_s) * 2.0),
+                    force=True,
+                )
+        except Exception as e:
+            err = f"{type(e).__name__}: {e or repr(e)}"
+            logger.warning(
+                "gemma resolve failed attempt=%s: %s", attempt, err
+            )
+            raw = err
+            if attempt == 1:
+                await ensure_gemma_ready(
+                    base_url=base_url,
+                    model=model,
+                    timeout_s=max(45.0, float(timeout_s) * 2.0),
+                    force=True,
+                )
+                continue
+            return None, time.monotonic() - started, raw[:2000]
     decision = parse_router_json(raw, candidates=candidates)
+    if decision is None and raw:
+        logger.warning("gemma resolve unparseable content=%r", raw[:300])
     return decision, time.monotonic() - started, raw[:2000]
 
 

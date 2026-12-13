@@ -63,6 +63,8 @@ class SessionRecord:
     perpetual: bool = False
     #: Smart Session Resolver metadata (purpose / focus / keywords).
     session_summary: SessionSummary | None = None
+    #: When True, omit from Smart Session candidate ranking (history kept).
+    smart_session_exclude: bool = False
 
     def activity_timestamp(self) -> datetime | None:
         """Effective activity time (last_activity_at, else created_at)."""
@@ -119,6 +121,7 @@ class SessionRecord:
             last_activity_at=last_activity_at,
             perpetual=perpetual,
             session_summary=summary,
+            smart_session_exclude=raw.get("smart_session_exclude") is True,
         )
 
 
@@ -163,12 +166,13 @@ class SessionStore:
         self._sessions = out
 
     def _merge_summaries_from_disk(self) -> None:
-        """Keep on-disk ``session_summary`` when memory lacks a purpose.
+        """Keep on-disk ``session_summary`` / exclude flags when memory is stale.
 
         External backfill tools may write ``sessions.json`` while the bot still
         holds a stale in-memory copy. Without this merge, the next ``save()``
         (touch_activity, upsert, shutdown) would wipe those summaries.
         When both sides have a purpose, memory wins (live Cursor sidecar).
+        ``smart_session_exclude=True`` on disk is sticky (never cleared by memory).
         """
         if not self.path.is_file():
             return
@@ -182,15 +186,20 @@ class SessionStore:
         for k, v in items.items():
             if not isinstance(v, dict):
                 continue
-            disk_summary = SessionSummary.from_dict(v.get("session_summary"))
-            if disk_summary is None or not disk_summary.has_purpose:
-                continue
             tid = str(v.get("thread_id") or k)
             mem = self._sessions.get(tid)
             if mem is None:
                 continue
-            if mem.session_summary is None or not mem.session_summary.has_purpose:
-                mem.session_summary = disk_summary
+            changed = False
+            disk_summary = SessionSummary.from_dict(v.get("session_summary"))
+            if disk_summary is not None and disk_summary.has_purpose:
+                if mem.session_summary is None or not mem.session_summary.has_purpose:
+                    mem.session_summary = disk_summary
+                    changed = True
+            if v.get("smart_session_exclude") is True and not mem.smart_session_exclude:
+                mem.smart_session_exclude = True
+                changed = True
+            if changed:
                 self._sessions[tid] = mem
 
     def save(self) -> None:

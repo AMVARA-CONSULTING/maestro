@@ -158,6 +158,7 @@ from maestro.session_summary import (
     extract_and_strip_session_summary,
 )
 from maestro.smart_session import (
+    format_shadow_ack,
     annotate_external_route,
     decision_log_payload,
     resolve_pipeline,
@@ -3421,7 +3422,13 @@ class MaestroBot(discord.Client):
         )
 
         if shadow:
-            # Proposed decision logged only; production still creates.
+            # Proposed decision logged + short Discord ack; production still creates.
+            try:
+                await _nl_edit_or_reply(
+                    message, status_message, format_shadow_ack(pipeline)
+                )
+            except Exception:
+                logger.exception("smart_session shadow ack failed")
             return False
 
         decision = pipeline.decision

@@ -49,7 +49,7 @@ class SmartSessionSettings:
     expand_candidates: int = 10
     #: Ollama model id for semantic resolve.
     gemma_model: str = "gemma4:latest"
-    gemma_timeout_s: float = 25.0
+    gemma_timeout_s: float = 20.0
     cursor_fallback_enabled: bool = True
     cursor_fallback_timeout_s: float = 90.0
 
@@ -64,9 +64,9 @@ def parse_smart_session_settings(raw: object) -> SmartSessionSettings:
     exp = int(raw.get("expand_candidates") or 10)
     gemma_model = str(raw.get("gemma_model") or "gemma4:latest").strip() or "gemma4:latest"
     try:
-        gemma_timeout = float(raw.get("gemma_timeout_s") or 25.0)
+        gemma_timeout = float(raw.get("gemma_timeout_s") or 20.0)
     except (TypeError, ValueError):
-        gemma_timeout = 25.0
+        gemma_timeout = 20.0
     try:
         cursor_timeout = float(raw.get("cursor_fallback_timeout_s") or 90.0)
     except (TypeError, ValueError):
@@ -161,6 +161,8 @@ def eligible_sessions_for_operator(
     for rec in store.iter_active():
         if int(rec.owner_id) != int(owner_id):
             continue
+        if getattr(rec, "smart_session_exclude", False):
+            continue
         if want_project and want_project not in {"", "none"}:
             if (rec.project_id or "").casefold() != want_project:
                 # Soft: still allow if request project unknown; hard filter only
@@ -189,6 +191,8 @@ def rank_session_candidates(
 
     for rec in store.iter_active():
         if int(rec.owner_id) != int(owner_id):
+            continue
+        if getattr(rec, "smart_session_exclude", False):
             continue
         summary = rec.session_summary
         purpose = (summary.purpose if summary else "") or ""
@@ -641,6 +645,32 @@ async def resolve_pipeline(
         production_behavior="create" if shadow else decision.decision,
         fallback_used=fallback_used,
     )
+
+
+def format_shadow_ack(pipeline: PipelineResult) -> str:
+    """Short Discord status line for Shadow Mode (never executes the decision)."""
+    d = pipeline.decision
+    lat = pipeline.latencies
+    src = d.source or "?"
+    gemma = f"{lat.gemma_s:.1f}s" if lat.gemma_s else "n/a"
+    cursor = f"{lat.cursor_s:.1f}s" if lat.cursor_s else "n/a"
+    ref = d.session_ref or (
+        ",".join(d.candidate_refs[:3]) if d.candidate_refs else "-"
+    )
+    reason = (d.reason or "").strip()
+    if len(reason) > 120:
+        reason = reason[:117] + "…"
+    lines = [
+        (
+            f"Shadow · would **{d.decision}** · source `{src}` · "
+            f"ref `{ref}` · gemma {gemma}"
+            + (f" · cursor {cursor}" if lat.cursor_s else "")
+        ),
+    ]
+    if reason:
+        lines.append(f"reason: {reason}")
+    lines.append("Production still creates a new session.")
+    return "\n".join(lines)
 
 
 def decision_log_payload(

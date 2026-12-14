@@ -308,6 +308,15 @@ def build_agent_prompt(
     return "\n".join(parts)
 
 
+def prompt_argv(*, workspace: Path | str, prompt: str) -> list[str]:
+    """CLI tail for workspace + prompt.
+
+    Always insert ``--`` before the prompt so a Discord list like ``- foo`` is
+    not parsed as an unknown commander option.
+    """
+    return ["--workspace", str(workspace), "--", prompt]
+
+
 async def create_cursor_chat(*, bin_path: str, timeout_seconds: float = 60.0) -> str:
     """Create an empty Cursor chat and return its chatId."""
     binary = resolve_cursor_agent_bin(bin_path)
@@ -453,7 +462,7 @@ async def call_cursor_agent_session(
         )
     if resume_chat_id:
         cmd.extend(["--resume", resume_chat_id])
-    cmd.extend(["--workspace", str(workspace), full_prompt])
+    cmd.extend(prompt_argv(workspace=workspace, prompt=full_prompt))
     logger.info(
         "%s local=%s backend=%s cli_mode=%s resume=%s model=%s workspace=%s",
         runner_name,

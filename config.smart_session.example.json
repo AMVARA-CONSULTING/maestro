@@ -8,6 +8,7 @@
     "gemma_model": "gemma4:latest",
     "gemma_timeout_s": 25,
     "cursor_fallback_enabled": true,
-    "cursor_fallback_timeout_s": 90
+    "cursor_fallback_timeout_s": 90,
+    "clarify_timeout_s": 180
   }
 }

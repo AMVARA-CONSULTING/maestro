@@ -165,7 +165,7 @@ from maestro.smart_session import (
     settings_from_bot,
 )
 from maestro.smart_session_pending import ClarifyPending, ClarifyPendingStore
-from maestro.smart_session_views import SmartClarifyView
+from maestro.smart_session_views import SmartClarifyView, clarify_prompt_body
 from maestro.settings import Settings
 from maestro.status_heartbeat import StatusHeartbeat, status_looks_stuck
 from maestro.thread_queue import ThreadQueueManager
@@ -791,7 +791,8 @@ class MaestroBot(discord.Client):
         self.thread_queues = ThreadQueueManager(max_queue=_QUEUE_MAX)
         self.thread_queues.set_handler(self._handle_queued_thread_turn)
         self.thread_queues.set_on_idle(self._on_thread_queue_idle)
-        self.smart_clarify = ClarifyPendingStore(ttl_s=900.0)
+        clarify_ttl = float(settings.smart_session_clarify_timeout_s) + 30.0
+        self.smart_clarify = ClarifyPendingStore(ttl_s=clarify_ttl)
         self._last_thread_text: dict[int, str] = {}
         self._thread_slots: dict[int, AgentProcSlot] = {}
         self._oneshot_slots: dict[int, AgentProcSlot] = {}
@@ -3636,16 +3637,29 @@ class MaestroBot(discord.Client):
             correlation_id=correlation_id,
         )
         token = self.smart_clarify.put(pending)
-        view = SmartClarifyView(self, token=token, choices=choices)
-        body = (
-            "**Which session?** Pick one, or **New session**.\n"
-            f"corr `{correlation_id}` · {reason[:80]}"
+        timeout_s = float(self.settings.smart_session_clarify_timeout_s)
+        view = SmartClarifyView(
+            self,
+            token=token,
+            choices=choices,
+            correlation_id=correlation_id,
+            reason=reason,
+            timeout=timeout_s,
+        )
+        body = clarify_prompt_body(
+            correlation_id=correlation_id,
+            reason=reason,
+            remaining_s=timeout_s,
         )
         try:
             if status_message is not None:
                 await status_message.edit(content=body, view=view)
+                clarify_msg = status_message
             else:
-                await message.reply(body, view=view, mention_author=False)
+                clarify_msg = await message.reply(
+                    body, view=view, mention_author=False
+                )
+            view.bind_message(clarify_msg)
         except discord.HTTPException as e:
             logger.warning("smart clarify post failed: %s", e)
             self.smart_clarify.discard(token)
@@ -3658,6 +3672,57 @@ class MaestroBot(discord.Client):
                 guild_id=getattr(message.guild, "id", None),
                 cursor_model=model_req,
             )
+
+    async def _smart_clarify_timeout(
+        self,
+        *,
+        token: str,
+        message: discord.Message | None,
+    ) -> None:
+        """No button within clarify_timeout_s → auto New session."""
+        pending = self.smart_clarify.pop(token)
+        if pending is None:
+            if message is not None:
+                try:
+                    await message.edit(view=None)
+                except discord.HTTPException:
+                    pass
+            return
+
+        if message is not None:
+            try:
+                await message.edit(
+                    content="⏱ Timed out · **New session**…",
+                    view=None,
+                )
+            except discord.HTTPException:
+                pass
+
+        user = self.get_user(int(pending.owner_id))
+        if user is None:
+            try:
+                user = await self.fetch_user(int(pending.owner_id))
+            except discord.HTTPException as e:
+                logger.warning(
+                    "smart clarify timeout: cannot fetch user %s: %s",
+                    pending.owner_id,
+                    e,
+                )
+                return
+
+        logger.info(
+            "smart clarify timeout → create corr=%s owner=%s",
+            pending.correlation_id,
+            pending.owner_id,
+        )
+        await self._start_persist_session(
+            user=user,
+            text=pending.request_text,
+            notify_message=message,
+            source="nl-persist-clarify-timeout",
+            guild_id=pending.guild_id,
+            cursor_model=pending.cursor_model,
+        )
 
     async def _smart_clarify_choice(
         self,

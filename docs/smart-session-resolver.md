@@ -25,7 +25,8 @@ Plan source: operator brief (Discord attach). Manual UAT: `docs/smart-session-ua
   "gemma_model": "gemma4:latest",
   "gemma_timeout_s": 20,
   "cursor_fallback_enabled": true,
-  "cursor_fallback_timeout_s": 90
+  "cursor_fallback_timeout_s": 90,
+  "clarify_timeout_s": 180
 }
 ```
 
@@ -34,6 +35,8 @@ Plan source: operator brief (Discord attach). Manual UAT: `docs/smart-session-ua
 | `off` | Metadata sidecar only (default / safe). |
 | `shadow` | Full pipeline + short Discord ack; **still creates** a new persist thread. |
 | `active` | Executes resume / create / clarify (live NL UAT). Rollback: `shadow`/`off` + `/restart_maestro`. |
+
+Clarify (active): Discord buttons show a live countdown. Default **`clarify_timeout_s`: 180** (3 minutes). No pick → auto **New session** (`nl-persist-clarify-timeout`).
 
 Override: `MAESTRO_SMART_SESSION_MODE=off|shadow|active`.
 

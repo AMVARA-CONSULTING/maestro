@@ -121,6 +121,8 @@ class Settings:
     smart_session_gemma_timeout_s: float = 20.0
     smart_session_cursor_fallback_enabled: bool = True
     smart_session_cursor_fallback_timeout_s: float = 90.0
+    #: Discord clarify buttons: idle timeout then auto New session (seconds).
+    smart_session_clarify_timeout_s: float = 180.0
 
     @property
     def allowed_user_id(self) -> int:
@@ -660,6 +662,15 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     smart_session_cursor_fallback_timeout_s = max(
         15.0, min(300.0, smart_session_cursor_fallback_timeout_s)
     )
+    try:
+        smart_session_clarify_timeout_s = float(
+            ss_cfg.get("clarify_timeout_s") or 180.0
+        )
+    except (TypeError, ValueError):
+        smart_session_clarify_timeout_s = 180.0
+    smart_session_clarify_timeout_s = max(
+        60.0, min(900.0, smart_session_clarify_timeout_s)
+    )
     env_ss_mode = (os.environ.get("MAESTRO_SMART_SESSION_MODE") or "").strip().casefold()
     if env_ss_mode in {"off", "shadow", "active"}:
         smart_session_mode = env_ss_mode
@@ -783,4 +794,5 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         smart_session_gemma_timeout_s=smart_session_gemma_timeout_s,
         smart_session_cursor_fallback_enabled=smart_session_cursor_fallback_enabled,
         smart_session_cursor_fallback_timeout_s=smart_session_cursor_fallback_timeout_s,
+        smart_session_clarify_timeout_s=smart_session_clarify_timeout_s,
     )

@@ -64,6 +64,7 @@ Hints (optional):
 
 - `project_id`, `host`, `session_ref`, `topic`
 - `prefer`: `info` | `oneshot` | `persist` | `create` | `resume` (prefer is a hard gate; `info`/`oneshot`/`create`/`persist` skip semantic resolve)
+- `resume_only` (bool) or `prefer=resume`: resume the given `session_ref` only; **never** create or smart-fallback. Missing/invalid ref → `need_clarification` / reject
 
 Top-level `session_ref` is equivalent to `hints.session_ref` (exact fast path).
 

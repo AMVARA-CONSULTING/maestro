@@ -210,6 +210,47 @@ async def resolve_work(
             mode=mode,
         )
 
+    # VEGA 0.0.130 contract: prefer=resume / hints.resume_only never creates.
+    # Invalid/missing session_ref → reject; never smart-resolve or create.
+    resume_only = prefer == "resume" or bool(getattr(hints, "resume_only", False))
+
+    if resume_only:
+        ref_ro = (req.session_ref or hints.session_ref or "").strip()
+        if not ref_ro:
+            return ResolveResult(
+                action="clarify",
+                state="need_clarification",
+                message=(
+                    "resume_only requires a valid session_ref; "
+                    "refusing to create or smart-resolve."
+                ),
+                project_id=project_id,
+                source="prefer",
+                mode=mode,
+                proposed_decision="resume",
+            )
+        hit, err = validate_session_ref(
+            store, owner_id=req.owner_id, session_ref=ref_ro, project_id=project_id or None
+        )
+        if hit is None:
+            return ResolveResult(
+                action="clarify",
+                state="need_clarification",
+                message=err
+                or "resume_only session_ref not usable; refusing to create.",
+                project_id=project_id,
+                source="session_ref",
+                mode=mode,
+                proposed_decision="resume",
+            )
+        return _resume_or_queue(
+            hit,
+            busy_fn=busy_fn,
+            message="resume_only: exact session_ref match.",
+            source="prefer",
+            mode=mode,
+        )
+
     # Explicit session_ref fast path (authorized + active + not excluded).
     ref = (req.session_ref or hints.session_ref or "").strip()
     if ref:

@@ -49,18 +49,24 @@ class VemaHints:
     host: str | None = None
     session_ref: str | None = None
     topic: str | None = None
-    prefer: str | None = None  # oneshot | persist | resume | info
+    prefer: str | None = None  # oneshot | persist | resume | info | create
+    resume_only: bool = False  # when true (or prefer=resume): never create / smart-fallback
 
     @classmethod
     def from_mapping(cls, raw: Any) -> VemaHints:
         if not isinstance(raw, dict):
             return cls()
+        prefer = _opt_str(raw.get("prefer"))
+        resume_only = bool(raw.get("resume_only")) or (
+            (prefer or "").casefold() == "resume"
+        )
         return cls(
             project_id=_opt_str(raw.get("project_id")),
             host=_opt_str(raw.get("host")),
             session_ref=_opt_str(raw.get("session_ref")),
             topic=_opt_str(raw.get("topic")),
-            prefer=_opt_str(raw.get("prefer")),
+            prefer=prefer,
+            resume_only=resume_only,
         )
 
 
@@ -95,6 +101,7 @@ class VemaRequest:
                 session_ref=session_ref,
                 topic=hints.topic,
                 prefer=hints.prefer,
+                resume_only=hints.resume_only,
             )
         return cls(
             kind=kind,

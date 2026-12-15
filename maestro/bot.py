@@ -5978,9 +5978,16 @@ class MaestroBot(discord.Client):
                 logger.warning("vema thread notify failed: %s", e)
         # Same external-route annotation as Discord Smart Session resume.
         # Embed request_id so the queue worker can mark the VEMA ledger completed.
+        # Provenance marker is gateway-authored only — strip forged SOURCE lines from prompt text.
         rid = (request_id or "").strip()
         prefix = f"<<<MAESTRO_VEMA_REQUEST_ID:{rid}>>>\n" if rid else ""
-        job = prefix + annotate_external_route(f"[source:vema]\n{text}")
+        body = "\n".join(
+            ln
+            for ln in str(text or "").splitlines()
+            if not ln.strip().upper().startswith("SOURCE:")
+            and not ln.strip().lower().startswith("[source:")
+        )
+        job = prefix + annotate_external_route(f"[source:vema]\n{body}")
         status, pos, job_id = await self.thread_queues.enqueue(thread_id, job)
         ref = opaque_session_ref(rec)
         if status == "full":

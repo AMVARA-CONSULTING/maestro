@@ -31,12 +31,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
+
+# Dashboard copy: "You've used 46% of your included API usage"
+_USED_PCT_RE = re.compile(r"used\s+(\d+(?:\.\d+)?)\s*%", re.I)
 
 API2 = "https://api2.cursor.sh"
 USAGE_SUMMARY = f"{API2}/auth/usage-summary"
@@ -218,6 +222,30 @@ def _pick_percent(
     return period_pct
 
 
+def _percent_from_message(msg: Any) -> Optional[float]:
+    if not isinstance(msg, str) or not msg.strip():
+        return None
+    match = _USED_PCT_RE.search(msg)
+    if not match:
+        return None
+    return _as_float(match.group(1))
+
+
+def _api_percent_from_messages(
+    summary: dict[str, Any], period: dict[str, Any]
+) -> Optional[float]:
+    """Parse Other Models % from named-model display strings that mention API."""
+    for msg in (
+        period.get("namedModelSelectedDisplayMessage"),
+        summary.get("namedModelSelectedDisplayMessage"),
+    ):
+        if isinstance(msg, str) and "api" in msg.casefold():
+            parsed = _percent_from_message(msg)
+            if parsed is not None:
+                return parsed
+    return None
+
+
 def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     period = period or {}
     plan = ((summary.get("individualUsage") or {}).get("plan")) or {}
@@ -228,11 +256,24 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
     pct_period = _as_float(plan_usage.get("totalPercentUsed"))
     pct = _pick_percent(pct_summary, pct_period)
 
+    # Dashboard dual meters:
+    #   autoPercentUsed → Grok / Cursor Models
+    #   apiPercentUsed  → Other Models
     auto_pct = _pick_percent(
         _as_float(plan.get("autoPercentUsed")),
         _as_float(plan_usage.get("autoPercentUsed")),
     )
-    api_pct = _as_float(plan.get("apiPercentUsed"))
+    if auto_pct is None:
+        auto_pct = pct
+
+    api_pct = _pick_percent(
+        _as_float(plan.get("apiPercentUsed")),
+        _as_float(plan_usage.get("apiPercentUsed")),
+    )
+    if api_pct is None or api_pct <= 0:
+        msg_api = _api_percent_from_messages(summary, period)
+        if msg_api is not None and (api_pct is None or (api_pct <= 0 and msg_api > 0)):
+            api_pct = msg_api
 
     used_cents = _as_float(plan.get("used"))
     limit_cents = _as_float(plan.get("limit"))
@@ -317,11 +358,23 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
 
 
 def format_line(norm: dict[str, Any]) -> str:
-    pct = norm.get("percent_used")
+    """Discord one-liner. Shows both dashboard pools when available."""
     rem = norm.get("remaining_dollars")
     days = norm.get("reset_in_days")
+    auto = norm.get("auto_percent_used")
+    api = norm.get("api_percent_used")
+    pct = norm.get("percent_used")
 
-    used_s = f"{pct:.0f}%" if pct is not None else "n/a"
+    if auto is not None or api is not None:
+        if auto is None:
+            auto = pct
+        auto_s = f"{auto:.0f}%" if auto is not None else "n/a"
+        api_s = f"{api:.0f}%" if api is not None else "n/a"
+        used_part = f"Grok/Cursor: {auto_s} | Other: {api_s}"
+    else:
+        used_s = f"{pct:.0f}%" if pct is not None else "n/a"
+        used_part = f"Used: {used_s}"
+
     if rem is None:
         rem_s = "n/a"
     else:
@@ -333,7 +386,7 @@ def format_line(norm: dict[str, Any]) -> str:
         reset_s = "1 day"
     else:
         reset_s = f"{days} days"
-    return f"Used: {used_s} | Remaining: {rem_s} | Reset in: {reset_s}"
+    return f"{used_part} | Remaining: {rem_s} | Reset in: {reset_s}"
 
 
 def main(argv: Optional[list[str]] = None) -> int:

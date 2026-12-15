@@ -32,6 +32,7 @@ class CursorUsageNormalizeTests(unittest.TestCase):
                 "plan": {
                     "totalPercentUsed": 0,
                     "autoPercentUsed": 0,
+                    "apiPercentUsed": 0,
                     "used": 0,
                     "limit": 55395,
                     "remaining": 55395,
@@ -50,15 +51,74 @@ class CursorUsageNormalizeTests(unittest.TestCase):
         norm = self.cu.normalize(summary, period)
         self.assertAlmostEqual(norm["percent_used"], 44.10686885097933)
         self.assertAlmostEqual(norm["auto_percent_used"], 44.10686885097933)
+        self.assertEqual(norm["api_percent_used"], 0.0)
         # Remaining ≈ $554 * (1 - 0.441) ≈ $310
         self.assertIsNotNone(norm["remaining_dollars"])
         self.assertGreater(norm["remaining_dollars"], 300)
         self.assertLess(norm["remaining_dollars"], 320)
         self.assertEqual(norm["remaining_basis"], "limit_cents_and_percent_used")
         line = self.cu.format_line(norm)
-        self.assertIn("Used: 44%", line)
-        self.assertNotIn("Used: 0%", line)
+        self.assertIn("Grok/Cursor: 44%", line)
+        self.assertIn("Other: 0%", line)
+        self.assertNotIn("Grok/Cursor: 0%", line)
         self.assertNotIn("Remaining: $554", line)
+
+    def test_dual_pool_line_shows_other_models(self) -> None:
+        summary = {
+            "individualUsage": {
+                "plan": {
+                    "totalPercentUsed": 50,
+                    "autoPercentUsed": 50,
+                    "apiPercentUsed": 100,
+                    "used": 1000,
+                    "limit": 2000,
+                    "remaining": 1000,
+                }
+            },
+            "namedModelSelectedDisplayMessage": (
+                "You've used 0% of your included API usage"
+            ),
+        }
+        period = {
+            "planUsage": {
+                "totalPercentUsed": 50,
+                "autoPercentUsed": 50,
+                "apiPercentUsed": 100,
+            },
+            "namedModelSelectedDisplayMessage": (
+                "You've used 100% of your included API usage"
+            ),
+        }
+        norm = self.cu.normalize(summary, period)
+        self.assertEqual(norm["auto_percent_used"], 50)
+        self.assertEqual(norm["api_percent_used"], 100)
+        line = self.cu.format_line(norm)
+        self.assertEqual(
+            line.split(" | Remaining:")[0],
+            "Grok/Cursor: 50% | Other: 100%",
+        )
+
+    def test_api_percent_from_named_message_when_fields_zero(self) -> None:
+        summary = {
+            "individualUsage": {
+                "plan": {
+                    "totalPercentUsed": 10,
+                    "autoPercentUsed": 10,
+                    "apiPercentUsed": 0,
+                    "used": 100,
+                    "limit": 1000,
+                    "remaining": 900,
+                }
+            },
+            "namedModelSelectedDisplayMessage": (
+                "You've used 87% of your included API usage"
+            ),
+        }
+        period = {
+            "planUsage": {"totalPercentUsed": 10, "autoPercentUsed": 10},
+        }
+        norm = self.cu.normalize(summary, period)
+        self.assertEqual(norm["api_percent_used"], 87.0)
 
     def test_summary_percent_kept_when_real(self) -> None:
         summary = {

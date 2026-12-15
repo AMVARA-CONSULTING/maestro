@@ -199,15 +199,40 @@ def _parse_cycle_end(summary: dict[str, Any], period: dict[str, Any]) -> Optiona
     return None
 
 
+def _pick_percent(
+    summary_pct: Optional[float],
+    period_pct: Optional[float],
+) -> Optional[float]:
+    """Prefer period percent when usage-summary is missing or zeroed out.
+
+    On unified_ultra, ``/auth/usage-summary`` can report 0% / full remaining while
+    ``GetCurrentPeriodUsage`` matches the dashboard (e.g. 44%). Prefer period when
+    it reports real usage and summary does not.
+    """
+    if period_pct is not None and (
+        summary_pct is None or (summary_pct <= 0 and period_pct > 0)
+    ):
+        return period_pct
+    if summary_pct is not None:
+        return summary_pct
+    return period_pct
+
+
 def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     period = period or {}
     plan = ((summary.get("individualUsage") or {}).get("plan")) or {}
     on_demand = ((summary.get("individualUsage") or {}).get("onDemand")) or {}
     plan_usage = (period.get("planUsage") or {}) if period else {}
 
-    pct = _as_float(plan.get("totalPercentUsed"))
-    if pct is None:
-        pct = _as_float(plan_usage.get("totalPercentUsed"))
+    pct_summary = _as_float(plan.get("totalPercentUsed"))
+    pct_period = _as_float(plan_usage.get("totalPercentUsed"))
+    pct = _pick_percent(pct_summary, pct_period)
+
+    auto_pct = _pick_percent(
+        _as_float(plan.get("autoPercentUsed")),
+        _as_float(plan_usage.get("autoPercentUsed")),
+    )
+    api_pct = _as_float(plan.get("apiPercentUsed"))
 
     used_cents = _as_float(plan.get("used"))
     limit_cents = _as_float(plan.get("limit"))
@@ -230,11 +255,28 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
         effective_total = total_spend / (pct / 100.0)
         estimated_remaining_dollars = (effective_total - total_spend) / 100.0
 
+    # usage-summary may keep used=0 and remaining=limit while period percent is real.
+    # Recompute pool remaining from limit × (1 - percent).
+    limit_percent_remaining = None
+    if (
+        limit_cents is not None
+        and limit_cents > 0
+        and pct is not None
+        and pct > 0
+        and pct <= 100
+        and (used_cents is None or used_cents <= 0
+             or (remaining_cents is not None and remaining_cents >= limit_cents))
+    ):
+        limit_percent_remaining = (limit_cents * (1.0 - (pct / 100.0))) / 100.0
+
     remaining_dollars = _cents_to_dollars(remaining_cents)
-    # Prefer explicit remaining when > 0; else estimated pool remaining; else $0.
+    # Prefer explicit remaining when it reflects real usage; else estimate.
     display_remaining = remaining_dollars
     remaining_basis = "plan.remaining_cents"
-    if (remaining_dollars is None or remaining_dollars <= 0) and estimated_remaining_dollars is not None:
+    if limit_percent_remaining is not None:
+        display_remaining = limit_percent_remaining
+        remaining_basis = "limit_cents_and_percent_used"
+    elif (remaining_dollars is None or remaining_dollars <= 0) and estimated_remaining_dollars is not None:
         display_remaining = estimated_remaining_dollars
         remaining_basis = "estimated_from_totalPercentUsed_and_spend"
     elif remaining_dollars is None and on_demand.get("remaining") is not None:
@@ -265,8 +307,8 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
         "estimated_remaining_dollars": estimated_remaining_dollars,
         "total_spend_cents": total_spend,
         "on_demand": on_demand,
-        "auto_percent_used": _as_float(plan.get("autoPercentUsed")),
-        "api_percent_used": _as_float(plan.get("apiPercentUsed")),
+        "auto_percent_used": auto_pct,
+        "api_percent_used": api_pct,
         "display_message": period.get("displayMessage")
         or summary.get("autoModelSelectedDisplayMessage"),
         "reset_in_days": reset_days,

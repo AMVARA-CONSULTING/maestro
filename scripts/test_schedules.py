@@ -28,6 +28,7 @@ from maestro.schedules import (
     parse_interval,
     parse_schedule_job,
     parse_schedule_signals,
+    resolve_discord_post_guild_id,
     resolve_script_path,
     until_expired,
 )
@@ -165,6 +166,35 @@ def main() -> int:
     )
     assert getattr(inv, "command", None) == "schedule_add"
     assert inv.args["action"] == "discord_post"  # type: ignore[union-attr]
+
+    homes = frozenset({788074756044750891, 687616904088911936})
+    # Explicit wins over source guild.
+    assert (
+        resolve_discord_post_guild_id(
+            explicit=687616904088911936,
+            source_guild_id=788074756044750891,
+            allowed_guild_ids=homes,
+        )
+        == 687616904088911936
+    )
+    # Auto-detect from the guild where the operator asked.
+    assert (
+        resolve_discord_post_guild_id(
+            explicit=None,
+            source_guild_id=687616904088911936,
+            allowed_guild_ids=homes,
+        )
+        == 687616904088911936
+    )
+    # Unknown / non-home guild → no auto fill.
+    assert (
+        resolve_discord_post_guild_id(
+            explicit=None,
+            source_guild_id=1,
+            allowed_guild_ids=homes,
+        )
+        is None
+    )
 
     print("ok")
     return 0

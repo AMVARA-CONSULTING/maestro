@@ -63,12 +63,14 @@ python3 /root/bots/maestro/scripts/maestro_schedule.py add \
   --text 'Thursday reminder' \
   --created-by 488728568457854976
 
-# discord_post to a non-primary home (must be in config discord.homes[]):
+# discord_post: always bind the guild where the operator asked (dual-home).
+# Session context injects `Discord guild_id: …` — pass it (or export MAESTRO_DISCORD_GUILD_ID).
+# NL `/schedule add` and slash auto-fill from the message/interaction guild.
 python3 /root/bots/maestro/scripts/maestro_schedule.py add \
   --name other-home-ping \
   --how 'in d:3' \
   --action discord_post \
-  --text 'Ping on the other guild home' \
+  --text 'Ping on this guild home' \
   --guild-id 687616904088911936 \
   --created-by 488728568457854976
 
@@ -90,12 +92,17 @@ Prints JSON with `id` / `next_run_at` on success. Confirm that id to Luipy.
 
 1. Prefer CLI `add` / `list` / `remove`. Do **not** hand-edit `registry.json`.
 2. Simple remind → `discord_post` (or `redmine_note` if they want a ticket trail).
-3. Recurring check that needs reasoning → ensure a persist thread exists, then
+3. **Guild (dual-home):** for `discord_post`, pass `--guild-id` from session
+   context (`Discord guild_id: …`) or export `MAESTRO_DISCORD_GUILD_ID`. Slash/NL
+   auto-detect the operator's guild. Do not leave guild unset when the ask is
+   not on the primary home.
+4. Recurring check that needs reasoning → ensure a persist thread exists, then
    `thread_prompt` with that `thread_id`. If none exists, open `/ca_persist` first
    (or ask Luipy which thread), then add the schedule.
-4. Always report schedule `id` + `how` + `next_run_at` in the Discord reply.
-5. No secrets in `--text` / prompts.
-6. Dead thread → runtime deletes the schedule (no reopen). `/thread_end` cleans
+5. Always report schedule `id` + `how` + `next_run_at` (+ `guild_id` when set)
+   in the Discord reply.
+6. No secrets in `--text` / prompts.
+7. Dead thread → runtime deletes the schedule (no reopen). `/thread_end` cleans
    bound schedules.
 
 ## Slash

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from maestro.schedules import ScheduleStore, create_schedule
+from maestro.schedules import ScheduleStore, create_schedule, resolve_discord_post_guild_id
 from maestro.settings import load_settings
 
 
@@ -49,6 +50,22 @@ def cmd_list(_: argparse.Namespace) -> int:
 def cmd_add(args: argparse.Namespace) -> int:
     settings = load_settings()
     store = ScheduleStore(settings.state_dir / "schedules" / "registry.json")
+    env_gid: int | None = None
+    raw_env = (os.environ.get("MAESTRO_DISCORD_GUILD_ID") or "").strip()
+    if raw_env:
+        try:
+            env_gid = int(raw_env)
+        except ValueError:
+            print(
+                f"error: bad MAESTRO_DISCORD_GUILD_ID={raw_env!r}",
+                file=sys.stderr,
+            )
+            return 1
+    guild_id = resolve_discord_post_guild_id(
+        explicit=args.guild_id,
+        source_guild_id=env_gid,
+        allowed_guild_ids=frozenset(settings.guild_ids),
+    )
     try:
         rec = create_schedule(
             store,
@@ -59,7 +76,7 @@ def cmd_add(args: argparse.Namespace) -> int:
             thread_id=args.thread_id or "",
             issue_id=args.issue_id,
             script=args.script or "",
-            guild_id=args.guild_id,
+            guild_id=guild_id,
             max_runs=args.max_runs,
             after=args.after or "",
             created_by=int(args.created_by or 0),
@@ -119,7 +136,10 @@ def main(argv: list[str] | None = None) -> int:
         "--guild-id",
         type=int,
         default=None,
-        help="Home guild for discord_post (default: primary home)",
+        help=(
+            "Home guild for discord_post. Default: MAESTRO_DISCORD_GUILD_ID env, "
+            "else primary home. Prefer the Discord guild where the operator asked."
+        ),
     )
     p_add.add_argument("--max-runs", type=int, default=None)
     p_add.add_argument("--after", default="")

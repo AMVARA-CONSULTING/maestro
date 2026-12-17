@@ -617,6 +617,36 @@ class ScheduleStore:
         return n
 
 
+def resolve_discord_post_guild_id(
+    *,
+    explicit: int | None,
+    source_guild_id: int | None,
+    allowed_guild_ids: frozenset[int] | set[int] | tuple[int, ...] | None,
+) -> int | None:
+    """Pick guild_id for discord_post: explicit wins, else source listen guild.
+
+    ``source_guild_id`` is the Discord guild where the operator asked (slash /
+    NL / persist thread). Only accepted when it is a configured Maestro home.
+    """
+    if explicit is not None:
+        try:
+            gid = int(explicit)
+        except (TypeError, ValueError):
+            return None
+        return gid if gid > 0 else None
+    if source_guild_id is None:
+        return None
+    try:
+        gid = int(source_guild_id)
+    except (TypeError, ValueError):
+        return None
+    if gid <= 0:
+        return None
+    if allowed_guild_ids is not None and gid not in {int(x) for x in allowed_guild_ids}:
+        return None
+    return gid
+
+
 def build_action(
     *,
     action_kind: str,

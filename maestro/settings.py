@@ -176,6 +176,16 @@ class Settings:
                 return home
         return None
 
+    def guild_id_for_home_channel(self, channel_id: int | None) -> int | None:
+        """Guild id whose configured home channel matches ``channel_id``."""
+        if channel_id is None or int(channel_id) <= 0:
+            return None
+        cid = int(channel_id)
+        for home in self.homes:
+            if home.channel_id == cid and home.guild_id > 0:
+                return int(home.guild_id)
+        return None
+
     def thread_home_channel_id_for(self, guild_id: int | None) -> int:
         """Persist-thread parent channel for the source guild.
 

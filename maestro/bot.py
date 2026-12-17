@@ -81,6 +81,7 @@ from maestro.schedules import (
     parse_schedule_job,
     parse_schedule_signals,
     parse_utc,
+    resolve_discord_post_guild_id,
     resolve_script_path,
     until_expired,
     utc_now,
@@ -1531,6 +1532,11 @@ class MaestroBot(discord.Client):
             ch = interaction.channel
             if isinstance(ch, discord.Thread) and self.sessions.get_active(ch.id):
                 tid = str(ch.id)
+        gid = resolve_discord_post_guild_id(
+            explicit=guild_id,
+            source_guild_id=interaction.guild_id,
+            allowed_guild_ids=frozenset(self.settings.guild_ids),
+        )
         try:
             rec = create_schedule(
                 self.schedules,
@@ -1541,7 +1547,7 @@ class MaestroBot(discord.Client):
                 thread_id=tid,
                 issue_id=issue_id,
                 script=script,
-                guild_id=guild_id,
+                guild_id=gid,
                 max_runs=max_runs,
                 after=after,
                 created_by=int(interaction.user.id),
@@ -1648,6 +1654,7 @@ class MaestroBot(discord.Client):
         persist: bool = False,
         outbound_dir: Path | None = None,
         resume_chat_id: str | None = None,
+        guild_id: int | None = None,
     ) -> str:
         parts = [
             f"Discord user: {user} (id={user.id}).",
@@ -1668,6 +1675,13 @@ class MaestroBot(discord.Client):
             "Maestro CONTEXT.md is a minimum map; prefer AGENTS.md / .cursor "
             "on the project host for detailed policy.",
         ]
+        if guild_id is not None and int(guild_id) > 0:
+            parts.append(
+                f"Discord guild_id: `{int(guild_id)}` (this thread/message guild). "
+                "When creating a `discord_post` schedule via CLI, pass "
+                f"`--guild-id {int(guild_id)}` so the post lands on this guild's "
+                "Maestro home (dual-home). Or set env `MAESTRO_DISCORD_GUILD_ID`."
+            )
         if outbound_dir is not None:
             parts.append(
                 "Outbound Discord files: save under "
@@ -2268,7 +2282,7 @@ class MaestroBot(discord.Client):
             script="Script under scripts/schedules/ (script action)",
             max_runs="Optional until.max_runs ceiling",
             after="Optional until.after ISO UTC",
-            guild_id="Home guild for discord_post (default: primary home)",
+            guild_id="Home guild for discord_post (default: this guild)",
         )
         @app_commands.choices(
             action=[
@@ -2589,6 +2603,19 @@ class MaestroBot(discord.Client):
         max_nudges = int(self.settings.cursor_agent_soft_max_nudges)
         # Soft checkpoint only for persist resumes (queue must stay intact).
         use_soft = bool(resume_chat_id) and soft_s > 0 and max_nudges > 0
+        session_guild_id = self._guild_id_from_channel(channel)
+        if session_guild_id is None and outbound_dir is not None:
+            # Persist outbound path is data/outbound/<thread_id>/ — map parent home.
+            try:
+                tid = int(outbound_dir.name)
+            except (TypeError, ValueError):
+                tid = 0
+            if tid > 0:
+                rec = self.sessions.get_active(tid)
+                if rec is not None:
+                    session_guild_id = self.settings.guild_id_for_home_channel(
+                        rec.parent_channel_id
+                    )
         session_ctx = self._ca_session_context(
             user=user,
             source=source,
@@ -2596,6 +2623,7 @@ class MaestroBot(discord.Client):
             persist=persist or bool(resume_chat_id),
             outbound_dir=outbound_dir,
             resume_chat_id=resume_chat_id,
+            guild_id=session_guild_id,
         )
         try:
             beat.update_detail(
@@ -5749,6 +5777,19 @@ class MaestroBot(discord.Client):
                         f"**schedule_add failed** · bad guild_id `{guild_raw}`",
                     )
                     return
+            source_gid = getattr(message.guild, "id", None) if message.guild else None
+            if source_gid is None:
+                # Persist thread: map parent home channel → guild.
+                ch = message.channel
+                parent = getattr(ch, "parent_id", None) or getattr(
+                    getattr(ch, "parent", None), "id", None
+                )
+                source_gid = self.settings.guild_id_for_home_channel(parent)
+            gid = resolve_discord_post_guild_id(
+                explicit=guild_id,
+                source_guild_id=source_gid,
+                allowed_guild_ids=frozenset(self.settings.guild_ids),
+            )
             try:
                 rec = create_schedule(
                     self.schedules,
@@ -5763,7 +5804,7 @@ class MaestroBot(discord.Client):
                         else None
                     ),
                     script=str(args.get("script") or ""),
-                    guild_id=guild_id,
+                    guild_id=gid,
                     max_runs=(
                         int(args["max_runs"])
                         if args.get("max_runs") is not None

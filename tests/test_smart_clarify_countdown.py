@@ -23,6 +23,7 @@ class ClarifyCountdownTests(unittest.TestCase):
         )
         self.assertIn("`3:00` left", body)
         self.assertIn("New session", body)
+        self.assertIn("Cancel", body)
         self.assertIn("corr `abc123`", body)
 
 

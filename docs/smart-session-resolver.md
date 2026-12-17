@@ -36,7 +36,7 @@ Plan source: operator brief (Discord attach). Manual UAT: `docs/smart-session-ua
 | `shadow` | Full pipeline + short Discord ack; **still creates** a new persist thread. |
 | `active` | Executes resume / create / clarify (live NL UAT). Rollback: `shadow`/`off` + `/restart_maestro`. |
 
-Clarify (active): Discord buttons show a live countdown. Default **`clarify_timeout_s`: 180** (3 minutes). No pick → auto **New session** (`nl-persist-clarify-timeout`).
+Clarify (active): Discord buttons show a live countdown. Default **`clarify_timeout_s`: 180** (3 minutes). No pick → auto **New session** (`nl-persist-clarify-timeout`). **Cancel** discards with no session. Asker, Luipy (owner), or any allowlisted operator may choose. Countdown edits content only (re-attaching `view=` reset the Discord timeout and stuck the UI near `0:09`).
 
 Override: `MAESTRO_SMART_SESSION_MODE=off|shadow|active`.
 

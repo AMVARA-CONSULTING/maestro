@@ -794,6 +794,8 @@ class MaestroBot(discord.Client):
         self.thread_queues.set_on_idle(self._on_thread_queue_idle)
         clarify_ttl = float(settings.smart_session_clarify_timeout_s) + 30.0
         self.smart_clarify = ClarifyPendingStore(ttl_s=clarify_ttl)
+        # Hard refs so clarify Views are not GC'd before timeout / Cancel.
+        self._smart_clarify_views: dict[str, SmartClarifyView] = {}
         self._last_thread_text: dict[int, str] = {}
         self._thread_slots: dict[int, AgentProcSlot] = {}
         self._oneshot_slots: dict[int, AgentProcSlot] = {}
@@ -3701,6 +3703,34 @@ class MaestroBot(discord.Client):
                 cursor_model=model_req,
             )
 
+    def _smart_clarify_may_decide(
+        self, user: discord.abc.User | discord.Member, pending: ClarifyPending
+    ) -> bool:
+        """Asker, Luipy (owner), or any allowlisted operator may pick."""
+        uid = int(user.id)
+        if uid == int(pending.owner_id):
+            return True
+        if self.settings.is_owner(uid):
+            return True
+        return self.settings.is_allowed_user(uid)
+
+    async def _smart_clarify_session_user(
+        self, pending: ClarifyPending
+    ) -> discord.abc.User | None:
+        """User that owns the new/resumed work (the original asker)."""
+        user = self.get_user(int(pending.owner_id))
+        if user is not None:
+            return user
+        try:
+            return await self.fetch_user(int(pending.owner_id))
+        except discord.HTTPException as e:
+            logger.warning(
+                "smart clarify: cannot fetch asker %s: %s",
+                pending.owner_id,
+                e,
+            )
+            return None
+
     async def _smart_clarify_timeout(
         self,
         *,
@@ -3708,6 +3738,7 @@ class MaestroBot(discord.Client):
         message: discord.Message | None,
     ) -> None:
         """No button within clarify_timeout_s → auto New session."""
+        self._smart_clarify_views.pop(token, None)
         pending = self.smart_clarify.pop(token)
         if pending is None:
             if message is not None:
@@ -3726,17 +3757,9 @@ class MaestroBot(discord.Client):
             except discord.HTTPException:
                 pass
 
-        user = self.get_user(int(pending.owner_id))
+        user = await self._smart_clarify_session_user(pending)
         if user is None:
-            try:
-                user = await self.fetch_user(int(pending.owner_id))
-            except discord.HTTPException as e:
-                logger.warning(
-                    "smart clarify timeout: cannot fetch user %s: %s",
-                    pending.owner_id,
-                    e,
-                )
-                return
+            return
 
         logger.info(
             "smart clarify timeout → create corr=%s owner=%s",
@@ -3752,6 +3775,46 @@ class MaestroBot(discord.Client):
             cursor_model=pending.cursor_model,
         )
 
+    async def _smart_clarify_cancel(
+        self,
+        interaction: discord.Interaction,
+        *,
+        token: str,
+    ) -> None:
+        """Cancel clarify · no new session, no resume."""
+        self._smart_clarify_views.pop(token, None)
+        pending = self.smart_clarify.pop(token)
+        if pending is None:
+            await interaction.response.send_message(
+                "Clarify expired · nothing to cancel.",
+                ephemeral=True,
+            )
+            return
+        if not self._smart_clarify_may_decide(interaction.user, pending):
+            self.smart_clarify.put(pending)
+            await interaction.response.send_message(
+                "Only the asker, Luipy, or an allowlisted operator can cancel.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer()
+        status_message = interaction.message
+        line = (
+            f"**Cancelled** · no session · corr `{pending.correlation_id}`"
+        )
+        if status_message is not None:
+            try:
+                await status_message.edit(content=line, view=None)
+            except discord.HTTPException:
+                pass
+        logger.info(
+            "smart clarify cancel corr=%s by=%s asker=%s",
+            pending.correlation_id,
+            interaction.user.id,
+            pending.owner_id,
+        )
+
     async def _smart_clarify_choice(
         self,
         interaction: discord.Interaction,
@@ -3760,6 +3823,7 @@ class MaestroBot(discord.Client):
         thread_id: int | None,
         create_new: bool,
     ) -> None:
+        self._smart_clarify_views.pop(token, None)
         pending = self.smart_clarify.pop(token)
         if pending is None:
             await interaction.response.send_message(
@@ -3767,11 +3831,11 @@ class MaestroBot(discord.Client):
                 ephemeral=True,
             )
             return
-        user = interaction.user
-        if int(user.id) != int(pending.owner_id):
+        chooser = interaction.user
+        if not self._smart_clarify_may_decide(chooser, pending):
             self.smart_clarify.put(pending)
             await interaction.response.send_message(
-                "Only the operator who started this can choose.",
+                "Only the asker, Luipy, or an allowlisted operator can choose.",
                 ephemeral=True,
             )
             return
@@ -3784,9 +3848,14 @@ class MaestroBot(discord.Client):
         except discord.HTTPException:
             pass
 
+        # New session always belongs to the original asker (not a proxy chooser).
+        session_user = await self._smart_clarify_session_user(pending)
+        if session_user is None:
+            session_user = chooser
+
         if create_new or thread_id is None:
             await self._start_persist_session(
-                user=user,
+                user=session_user,
                 text=pending.request_text,
                 notify_message=status_message,
                 source="nl-persist-clarify-create",
@@ -3796,7 +3865,8 @@ class MaestroBot(discord.Client):
             return
 
         rec = self.sessions.get_active(int(thread_id))
-        if rec is None or int(rec.owner_id) != int(user.id):
+        # Resume asker's listed session even when Luipy (or another operator) clicks.
+        if rec is None or int(rec.owner_id) != int(pending.owner_id):
             if status_message is not None:
                 try:
                     await status_message.edit(
@@ -3805,7 +3875,7 @@ class MaestroBot(discord.Client):
                 except discord.HTTPException:
                     pass
             await self._start_persist_session(
-                user=user,
+                user=session_user,
                 text=pending.request_text,
                 notify_message=status_message,
                 source="nl-persist-clarify-create",
@@ -3822,7 +3892,7 @@ class MaestroBot(discord.Client):
                 thread = None
         if not isinstance(thread, discord.Thread):
             await self._start_persist_session(
-                user=user,
+                user=session_user,
                 text=pending.request_text,
                 notify_message=status_message,
                 source="nl-persist-clarify-create",

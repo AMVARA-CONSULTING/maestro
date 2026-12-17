@@ -1,7 +1,10 @@
 # Secrets and local runtime
 .env
+.env.bak*
 .venv/
 node_modules/
+node_modules.soft-deleted-*/
+node_modules.SOFT-DELETE-README.txt
 data/
 __pycache__/
 *.pyc

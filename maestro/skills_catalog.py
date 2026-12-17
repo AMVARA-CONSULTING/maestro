@@ -78,6 +78,7 @@ _GROUP_ORDER: tuple[tuple[str, str, frozenset[str]], ...] = (
                 "sentinel",
                 "fleet-cve",
                 "maestro-arch-map",
+                "alh-v100",
             }
         ),
     ),

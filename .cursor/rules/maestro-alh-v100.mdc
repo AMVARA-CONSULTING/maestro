@@ -1,0 +1,10 @@
+# Maestro: ALH V100 / Aristoteles
+
+When the task touches **ALH V100**, **Aristoteles**, **Hybrid/Ala for ALH**, Filter+Laya gateway for ALH, or tickets **#7952** / **#8156**:
+
+1. Bind catalog **`alh`** (amvara8 → `/data/alh-team-repos/yoel`).
+2. Read skill **`alh-v100`** and pack `contexts/alh/CONTEXT.md`.
+3. **Never edit V100.** **Never** post V100 ops detail to Discord/Redmine. Write substance under the Yoel team repo.
+4. Aristoteles git/mirror = inspect-only unless Luipy explicitly confirms an edit.
+
+Product direction: keep Hybrid; compose a known `/v1` gateway; put Filter+Laya on it; peer evals = child tickets under #8156 (scorecard keep/adapt/reject).

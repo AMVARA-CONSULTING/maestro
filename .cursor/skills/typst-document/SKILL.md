@@ -30,7 +30,15 @@ description: >-
 7. Mark samples with `"fictional": true` and SAMPLE badge.
 8. **Prefer templates** (`templates/amvara|luipy` + `common.typ`). Avoid inventing a full one-off layout unless Luipy asks for a non-invoice/contract doc; then reuse brand tokens/helpers from `common.typ`.
 9. **Typst markup vs code (critical):** Inside content brackets `[...]`, function calls need `#` (`[#text(fill: black)[x]]`). Bare `text(...)` / `align(...)` / `grid(...)` inside `[...]` is emitted as **literal text** (compile still succeeds). That text often wraps in a narrow column and **overlaps** the next cell. Prefer `#list` / `#enum` for bullets; or put helpers in **code** blocks `{ ... }` / `#let` bodies without nesting bare calls inside `[...]`.
-10. **Always run PDF text QA** after `typst compile` (and after `build.sh`):
+10. **Classification (mandatory for AMVARA non-invoice docs):** Every AMVARA report / proposal / investigation / technical note must show the **classification type** on the document (not only in Discord). Reference: Redmine attachment [12772](https://redmine.amvara.de/attachments/12772) (`#7952` proposal) — cover line `Classification Confidential - …` and footer mark. Use helpers in `templates/amvara/common.typ`:
+    - `#classification-line("Confidential - AMVARA internal / <project>")` on the cover / title block
+    - `#classification-row(...)` inside Document control `kv-table` (label **Classification**)
+    - `#amvara-page(..., classification: "…")` so the **footer** repeats the mark
+    - Put `"classification": "…"` in `data.json` and render from it; do not invent a weaker marking than the audience requires
+    - Default when Luipy does not specify: `Confidential - AMVARA internal`
+    - Client-facing: e.g. `Confidential - for <client> operations stakeholders`
+    - ASCII hyphen `-` only (never U+2014). Invoices may keep the default footer mark; proposals/reports must not omit Classification.
+11. **Always run PDF text QA** after `typst compile` (and after `build.sh`):
 
 ```bash
 python3 /root/outils/amvara-docs-typst/scripts/validate_pdf_text.py path/to/file.pdf

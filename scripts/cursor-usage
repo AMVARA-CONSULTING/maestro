@@ -17,6 +17,8 @@ Primary endpoint (live-verified on this host):
 Enrichment (same auth):
   POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage
   Body: {}
+  POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo
+  Body: {}
 
 Web-dashboard twin (cookie session; optional fallback only):
   GET https://cursor.com/api/usage-summary
@@ -45,8 +47,18 @@ _USED_PCT_RE = re.compile(r"used\s+(\d+(?:\.\d+)?)\s*%", re.I)
 API2 = "https://api2.cursor.sh"
 USAGE_SUMMARY = f"{API2}/auth/usage-summary"
 PERIOD_USAGE = f"{API2}/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
+PLAN_INFO = f"{API2}/aiserver.v1.DashboardService/GetPlanInfo"
 WEB_USAGE_SUMMARY = "https://cursor.com/api/usage-summary"
 DEFAULT_AUTH = Path.home() / ".config" / "cursor" / "auth.json"
+
+# Included first-party pool (legacy dual meters + merged weekly X plans).
+INCLUDED_MODEL_FAMILIES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Grok 4.7", ("grok-4.7",)),
+    ("Grok 4.6", ("grok-4.6",)),
+    ("Grok 4.5", ("grok-4.5",)),
+    ("Composer 2.5", ("composer-2.5",)),
+)
+WEEKLY_INCLUDED = "INCLUDED_USAGE_PERIOD_WEEKLY"
 
 
 class UsageError(Exception):
@@ -119,6 +131,7 @@ def fetch_usage(auth_path: Path) -> dict[str, Any]:
     source = "undocumented_api2_bearer"
     summary: dict[str, Any]
     period: dict[str, Any] = {}
+    plan_info: dict[str, Any] = {}
 
     if cookie and not cookie.lower().startswith("workoscursorsessiontoken="):
         cookie_header = f"WorkosCursorSessionToken={cookie}"
@@ -138,6 +151,10 @@ def fetch_usage(auth_path: Path) -> dict[str, Any]:
                 period = _http_json(PERIOD_USAGE, method="POST", token=token, body={})
             except UsageError:
                 period = {}
+            try:
+                plan_info = _http_json(PLAN_INFO, method="POST", token=token, body={})
+            except UsageError:
+                plan_info = {}
         except UsageError as bearer_err:
             if not cookie_header:
                 raise
@@ -160,11 +177,13 @@ def fetch_usage(auth_path: Path) -> dict[str, Any]:
                 "period_usage": PERIOD_USAGE
                 if period
                 else None,
+                "plan_info": PLAN_INFO if plan_info else None,
             },
         },
         "usage_summary": summary,
         "period_usage": period or None,
-        "normalized": normalize(summary, period),
+        "plan_info": plan_info or None,
+        "normalized": normalize(summary, period, plan_info),
     }
 
 
@@ -183,24 +202,61 @@ def _cents_to_dollars(cents: Optional[float]) -> Optional[float]:
     return cents / 100.0
 
 
+def _parse_iso_or_epoch(value: Any) -> Optional[datetime]:
+    if isinstance(value, str) and value:
+        if value.isdigit() or (value.startswith("-") and value[1:].isdigit()):
+            value = int(value)
+        else:
+            try:
+                return datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+    if value is None:
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    try:
+        if n > 10_000_000_000:  # ms vs s
+            return datetime.fromtimestamp(n / 1000.0, tz=timezone.utc)
+        return datetime.fromtimestamp(n, tz=timezone.utc)
+    except (TypeError, ValueError, OSError):
+        return None
+
+
 def _parse_cycle_end(summary: dict[str, Any], period: dict[str, Any]) -> Optional[datetime]:
-    end = summary.get("billingCycleEnd")
-    if isinstance(end, str) and end:
-        try:
-            return datetime.fromisoformat(end.replace("Z", "+00:00"))
-        except ValueError:
-            pass
+    end = _parse_iso_or_epoch(summary.get("billingCycleEnd"))
+    if end is not None:
+        return end
     # period endpoint often returns ms epoch as string
-    end_ms = period.get("billingCycleEnd")
-    if end_ms is not None:
-        try:
-            ms = int(end_ms)
-            if ms > 10_000_000_000:  # ms vs s
-                return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc)
-            return datetime.fromtimestamp(ms, tz=timezone.utc)
-        except (TypeError, ValueError, OSError):
-            return None
-    return None
+    return _parse_iso_or_epoch(period.get("billingCycleEnd"))
+
+
+def _plan_info_block(plan_info: Optional[dict[str, Any]]) -> dict[str, Any]:
+    if not isinstance(plan_info, dict):
+        return {}
+    nested = plan_info.get("planInfo")
+    if isinstance(nested, dict):
+        return nested
+    return plan_info
+
+
+def included_model_labels(period: Optional[dict[str, Any]]) -> list[str]:
+    """Collapse autoBucketModels ids to the operator-facing included families."""
+    models = []
+    if isinstance(period, dict):
+        raw = period.get("autoBucketModels") or []
+        if isinstance(raw, list):
+            models = [str(m).casefold() for m in raw]
+    blob = " ".join(models)
+    labels: list[str] = []
+    for label, needles in INCLUDED_MODEL_FAMILIES:
+        if not models or any(n in blob for n in needles):
+            labels.append(label)
+    if labels:
+        return labels
+    return [label for label, _ in INCLUDED_MODEL_FAMILIES]
 
 
 def _pick_percent(
@@ -246,18 +302,25 @@ def _api_percent_from_messages(
     return None
 
 
-def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+def normalize(
+    summary: dict[str, Any],
+    period: Optional[dict[str, Any]] = None,
+    plan_info: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     period = period or {}
     plan = ((summary.get("individualUsage") or {}).get("plan")) or {}
     on_demand = ((summary.get("individualUsage") or {}).get("onDemand")) or {}
     plan_usage = (period.get("planUsage") or {}) if period else {}
+    pinfo = _plan_info_block(plan_info)
+    weekly = str(pinfo.get("includedUsagePeriod") or "") == WEEKLY_INCLUDED
 
     pct_summary = _as_float(plan.get("totalPercentUsed"))
     pct_period = _as_float(plan_usage.get("totalPercentUsed"))
     pct = _pick_percent(pct_summary, pct_period)
 
     # Dashboard dual meters:
-    #   autoPercentUsed → Grok / Cursor Models
+    #   autoPercentUsed → included first-party models
+    #     (Grok 4.7 / 4.6 / 4.5, Composer 2.5)
     #   apiPercentUsed  → Other Models
     auto_pct = _pick_percent(
         _as_float(plan.get("autoPercentUsed")),
@@ -314,7 +377,11 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
     # Prefer explicit remaining when it reflects real usage; else estimate.
     display_remaining = remaining_dollars
     remaining_basis = "plan.remaining_cents"
-    if limit_percent_remaining is not None:
+    remaining_included_percent = None
+    if weekly and auto_pct is not None:
+        remaining_included_percent = max(0.0, 100.0 - float(auto_pct))
+        remaining_basis = "weekly_included_percent"
+    elif limit_percent_remaining is not None:
         display_remaining = limit_percent_remaining
         remaining_basis = "limit_cents_and_percent_used"
     elif (remaining_dollars is None or remaining_dollars <= 0) and estimated_remaining_dollars is not None:
@@ -325,6 +392,12 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
         remaining_basis = "onDemand.remaining_cents"
 
     end_dt = _parse_cycle_end(summary, period)
+    if weekly:
+        weekly_end = _parse_iso_or_epoch(
+            pinfo.get("includedUsageResetsAt")
+        ) or _parse_iso_or_epoch(period.get("billingCycleEnd"))
+        if weekly_end is not None:
+            end_dt = weekly_end
     now = datetime.now(timezone.utc)
     reset_days = None
     if end_dt is not None:
@@ -344,8 +417,11 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
         "limit_cents": limit_cents,
         "remaining_cents": remaining_cents,
         "remaining_dollars": display_remaining,
+        "remaining_included_percent": remaining_included_percent,
         "remaining_basis": remaining_basis,
         "estimated_remaining_dollars": estimated_remaining_dollars,
+        "included_usage_period": "weekly" if weekly else "monthly",
+        "included_models": included_model_labels(period),
         "total_spend_cents": total_spend,
         "on_demand": on_demand,
         "auto_percent_used": auto_pct,
@@ -358,7 +434,7 @@ def normalize(summary: dict[str, Any], period: Optional[dict[str, Any]] = None) 
 
 
 def format_line(norm: dict[str, Any]) -> str:
-    """Discord one-liner. Shows both dashboard pools when available."""
+    """Discord usage block. Shows both dashboard pools and included models."""
     rem = norm.get("remaining_dollars")
     days = norm.get("reset_in_days")
     auto = norm.get("auto_percent_used")
@@ -370,12 +446,15 @@ def format_line(norm: dict[str, Any]) -> str:
             auto = pct
         auto_s = f"{auto:.0f}%" if auto is not None else "n/a"
         api_s = f"{api:.0f}%" if api is not None else "n/a"
-        used_part = f"Grok/Cursor: {auto_s} | Other: {api_s}"
+        used_part = f"Included: {auto_s} | Other: {api_s}"
     else:
         used_s = f"{pct:.0f}%" if pct is not None else "n/a"
         used_part = f"Used: {used_s}"
 
-    if rem is None:
+    rem_pct = norm.get("remaining_included_percent")
+    if rem_pct is not None:
+        rem_s = f"{float(rem_pct):.0f}%"
+    elif rem is None:
         rem_s = "n/a"
     else:
         # Keep whole dollars when close; else one decimal.
@@ -386,7 +465,11 @@ def format_line(norm: dict[str, Any]) -> str:
         reset_s = "1 day"
     else:
         reset_s = f"{days} days"
-    return f"{used_part} | Remaining: {rem_s} | Reset in: {reset_s}"
+    line = f"{used_part} | Remaining: {rem_s} | Reset in: {reset_s}"
+    models = norm.get("included_models") or []
+    if models:
+        line += "\nModels: " + ", ".join(str(m) for m in models)
+    return line
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -438,6 +521,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 "normalized": payload["normalized"],
                 "usage_summary": payload["usage_summary"],
                 "period_usage": payload["period_usage"],
+                "plan_info": payload.get("plan_info"),
             }
             print(json.dumps(out, indent=2, sort_keys=True))
         return 0

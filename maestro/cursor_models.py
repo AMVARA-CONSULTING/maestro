@@ -18,10 +18,15 @@ OLLAMA_ALIAS_TO_TAG: dict[str, str] = {
 
 # Persist-thread allowlist (plus Auto). Expand deliberately.
 # Display labels are what Discord slash choices show; values are choice ids.
+# Grok 4.7 has no unsuffixed CLI id; High matches the Opus High convention.
 CURSOR_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
     (CURSOR_MODEL_AUTO, "[Cursor] Auto (default)"),
     ("claude-opus-4-8-high", "[Cursor] Opus 4.8 High"),
     ("claude-opus-5-5-high", "[Cursor] Opus 5.5 High"),
+    ("grok-4.7-high", "[Cursor] Grok 4.7 High"),
+    ("cursor-grok-4.6-high", "[Cursor] Grok 4.6"),
+    ("cursor-grok-4.5-high", "[Cursor] Grok 4.5"),
+    ("composer-2.5", "[Cursor] Composer 2.5"),
     ("ollama:gemma4", "[Ollama] gemma4"),
     ("ollama:qwen", "[Ollama] qwen"),
 )
@@ -29,6 +34,21 @@ CURSOR_MODEL_CHOICES: tuple[tuple[str, str], ...] = (
 CURSOR_MODEL_WHITELIST: frozenset[str] = frozenset(mid for mid, _ in CURSOR_MODEL_CHOICES)
 
 CURSOR_MODEL_LABELS: dict[str, str] = {mid: label for mid, label in CURSOR_MODEL_CHOICES}
+
+# Friendly / NL names → canonical choice id (keys are casefold).
+CURSOR_MODEL_ALIASES: dict[str, str] = {
+    "gemma4": "ollama:gemma4",
+    "qwen": "ollama:qwen",
+    "grok-4.7": "grok-4.7-high",
+    "grok 4.7": "grok-4.7-high",
+    "grok-4.6": "cursor-grok-4.6-high",
+    "grok 4.6": "cursor-grok-4.6-high",
+    "cursor-grok-4.6": "cursor-grok-4.6-high",
+    "grok-4.5": "cursor-grok-4.5-high",
+    "grok 4.5": "cursor-grok-4.5-high",
+    "cursor-grok-4.5": "cursor-grok-4.5-high",
+    "composer 2.5": "composer-2.5",
+}
 
 
 @dataclass(frozen=True)
@@ -99,8 +119,12 @@ def resolve_cursor_model(requested: str | None) -> ResolvedCursorModel:
     mid = normalize_cursor_model_id(requested)
     if not mid:
         return _resolved_ok(CURSOR_MODEL_AUTO)
+    key = mid.casefold()
+    alias = CURSOR_MODEL_ALIASES.get(key)
+    if alias:
+        return _resolved_ok(alias)
     for allowed in CURSOR_MODEL_WHITELIST:
-        if allowed.casefold() == mid.casefold():
+        if allowed.casefold() == key:
             return _resolved_ok(allowed)
     allowed = ", ".join(sorted(CURSOR_MODEL_WHITELIST))
     fallback = _resolved_ok(CURSOR_MODEL_AUTO)

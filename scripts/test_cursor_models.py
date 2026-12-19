@@ -35,6 +35,28 @@ def main() -> int:
     assert opus.backend == BACKEND_CURSOR
     assert opus.cli_model == "claude-opus-4-8-high"
 
+    grok47 = resolve_cursor_model("grok-4.7-high")
+    assert grok47.backend == BACKEND_CURSOR
+    assert grok47.cli_model == "grok-4.7-high"
+    assert grok47.label == "[Cursor] Grok 4.7 High"
+    grok47_alias = resolve_cursor_model("grok-4.7")
+    assert grok47_alias.model == "grok-4.7-high"
+
+    grok46 = resolve_cursor_model("cursor-grok-4.6-high")
+    assert grok46.cli_model == "cursor-grok-4.6-high"
+    assert resolve_cursor_model("Grok 4.6").model == "cursor-grok-4.6-high"
+
+    grok45 = resolve_cursor_model("cursor-grok-4.5-high")
+    assert grok45.cli_model == "cursor-grok-4.5-high"
+    assert resolve_cursor_model("grok-4.5").model == "cursor-grok-4.5-high"
+
+    composer = resolve_cursor_model("composer-2.5")
+    assert composer.cli_model == "composer-2.5"
+    assert composer.label == "[Cursor] Composer 2.5"
+
+    gemma_alias = resolve_cursor_model("gemma4")
+    assert gemma_alias.model == "ollama:gemma4"
+
     bad = resolve_cursor_model("nope")
     assert bad.model == CURSOR_MODEL_AUTO
     assert bad.warning

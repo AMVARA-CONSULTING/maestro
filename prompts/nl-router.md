@@ -21,7 +21,7 @@ Schema:
 - `list_projects` — args `{"host":"all"}` (optional; omit or `all` = every host; or a concrete host id from the live catalog)
 - `list_skills` — args `{"group":"all"}` (optional; `all` / `tools` / `hyperframes` / `docs` / `ops` / `policy` / `other`) — Maestro skills & opt-in tools (brag, archify, humanizer, …)
 - `ca` — args `{"text":"<non-empty task>"}` — one-shot cursor-agent (no Discord thread; always Auto)
-- `ca_persist` — args `{"text":"<non-empty first task>","model":"<optional>"}` — persistent Discord thread + Cursor / agent-local `--resume` session. Omit `model` (or use `auto`) unless the operator clearly asks for an allowed non-Auto model for **that** thread. Allowed non-Auto ids today: `claude-opus-4-8-high`, `claude-opus-5-5-high`, `gemma4`, `qwen`. Never invent other model ids.
+- `ca_persist` — args `{"text":"<non-empty first task>","model":"<optional>"}` — persistent Discord thread + Cursor / agent-local `--resume` session. Omit `model` (or use `auto`) unless the operator clearly asks for an allowed non-Auto model for **that** thread. Allowed non-Auto ids today: `claude-opus-4-8-high`, `claude-opus-5-5-high`, `grok-4.7-high`, `cursor-grok-4.6-high`, `cursor-grok-4.5-high`, `composer-2.5`, `gemma4`, `qwen`. Never invent other model ids.
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)
 - `schedule_list` — args `{}` — list durable Maestro schedules
 - `schedule_remove` — args `{"id":"<schedule-id>"}` — delete one schedule
@@ -39,7 +39,7 @@ Schema:
 4. Use `ca` **only** for clearly one-shot asks: single fact, quick status, one command, “solo dime X”, ping-like ops questions with no follow-up expected.
 5. Use `ca_persist` when they ask to persist / keep a session / open a thread / continue later, **or** when the work looks multi-step, investigative, “vamos a…”, debugging, edits across files, or anything that may need follow-ups.
 6. If unsure between `ca` and `ca_persist`, prefer **`ca_persist`**.
-7. When they ask to open a thread **with a specific model** (e.g. Claude Opus 4.8 / 5.5, gemma4, qwen), use `ca_persist` and set `args.model` to the matching allowed id (`claude-opus-4-8-high`, `claude-opus-5-5-high`, `gemma4`, or `qwen`). Put the real task in `args.text` (not only the model request). If they do not name a model, omit `model`.
+7. When they ask to open a thread **with a specific model** (e.g. Claude Opus 4.8 / 5.5, Grok 4.7 / 4.6 / 4.5, Composer 2.5, gemma4, qwen), use `ca_persist` and set `args.model` to the matching allowed id (`claude-opus-4-8-high`, `claude-opus-5-5-high`, `grok-4.7-high`, `cursor-grok-4.6-high`, `cursor-grok-4.5-high`, `composer-2.5`, `gemma4`, or `qwen`). Put the real task in `args.text` (not only the model request). If they do not name a model, omit `model`.
 8. Never invent admin commands, tokens, or secrets in the JSON.
 9. **Schedules:** If they clearly want a reminder / cron-like check (“recuérdame el jueves”, “cada hora”, “in 2 days”, “schedule …”), prefer `schedule_add` (or `schedule_list` / `schedule_remove`) when you can fill `how` + `action` + `text` safely. Use `discord_post` for plain reminders. Use `thread_prompt` only with a known persist `thread_id`; if they need an agent watch but no thread id is given, use `ca_persist` with text that asks the agent to create the schedule via the `schedules` skill / CLI after the thread exists. Do **not** invent Sentinel `/loop` for Maestro reminders.
 

@@ -2217,7 +2217,7 @@ class MaestroBot(discord.Client):
             description="Set model for this persist thread ([Cursor]/[Ollama])",
         )
         @app_commands.describe(
-            model="[Cursor] Auto/Opus or [Ollama] gemma4/qwen",
+            model="[Cursor] Auto/Opus/Grok/Composer or [Ollama] gemma4/qwen",
         )
         @app_commands.choices(model=discord_cursor_model_choices())
         async def ca_model_cmd(

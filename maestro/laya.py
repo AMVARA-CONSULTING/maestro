@@ -177,8 +177,15 @@ def question_session_mode() -> dict[str, Any]:
             "'is ticket #8434 done?', 'qué tickets se tocaron hoy?', "
             "'está cerrado el #8066?', 'set 3573 to sleep', "
             "'pon #3573 a sleep'. "
-            "Use ca_persist only when the operator clearly starts ongoing work "
-            "(plan, upgrade, multi-step change, or an open-ended collaboration)."
+            "Use ca_persist when the operator starts ongoing work "
+            "(plan, upgrade, multi-step change, review that needs follow-up) "
+            "OR asks to open / create a Discord thread. A question mark does "
+            "not force ca when they also ask for a thread. Treat common typos "
+            "as the intended word: thred, thead, thraed → thread; "
+            "persit, persistant → persist; ca persist → ca_persist. "
+            "Examples that MUST be ca_persist: "
+            "'Create thread', 'open a thread', 'crea un hilo', "
+            "'can you review how X fits our stack? Create thread'."
         ),
         "criteria": {
             "ca": (
@@ -189,8 +196,10 @@ def question_session_mode() -> dict[str, Any]:
                 "One factual answer or one Redmine field flip; no Discord thread."
             ),
             "ca_persist": (
-                "Multi-turn work only. ES: vamos a actualizar…, vamos a hacer un "
-                "plan… EN: let's upgrade/plan/implement/migrate/refactor. Needs "
+                "Multi-turn work, a requested Discord thread, or follow-up "
+                "review. ES: vamos a actualizar…, vamos a hacer un plan…, "
+                "crea un hilo. EN: let's upgrade/plan/implement/migrate/"
+                "refactor; Create thread; open a thread; persist. Needs "
                 "a Discord thread and more turns. Not a single status question "
                 "or 'set NNNN to sleep'."
             ),
@@ -198,11 +207,26 @@ def question_session_mode() -> dict[str, Any]:
     }
 
 
+_THREAD_PERSIST_RE = re.compile(
+    r"(?:"
+    r"\b(?:create|open|start|keep|persist|new)\s+(?:a\s+)?"
+    r"(?:thread|thred|thead|thraed|hilo)\b"
+    r"|\bca[_ ]?persist\b"
+    r"|\b(?:crea|crear|abre|abrir)\s+(?:un\s+)?hilo\b"
+    r"|\b(?:persit|persistant|persistente)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
 def looks_like_persist_work(text: str) -> bool:
-    """True when the operator clearly starts multi-turn / plan / change work."""
-    t = (text or "").casefold()
-    if not t.strip():
+    """True when the operator clearly starts multi-turn / plan / thread work."""
+    raw = (text or "").strip()
+    if not raw:
         return False
+    if _THREAD_PERSIST_RE.search(raw):
+        return True
+    t = raw.casefold()
     return any(
         w in t
         for w in (
@@ -297,11 +321,6 @@ def looks_like_oneshot_qa(text: str) -> bool:
         w in t for w in ("done", "cerrado", "hecho", "status", "estado", "?")
     ):
         return True
-    # Short interrogative without change verbs.
-    if "?" in raw and len(raw) <= 120:
-        return not any(
-            w in t for w in ("cómo", "como ", "how do", "how to", "por qué", "why ")
-        )
     return False
 
 
@@ -684,6 +703,7 @@ class LayaClient:
         harm_min_confidence: float,
         reply_min_confidence: float,
         rewrite_min_confidence: float = 0.70,
+        session_mode_min_confidence: float = 0.70,
         keepalive: str = "5m",
         harm_model: str = "laya:harm-intent-multilingual",
         harm_decide_port: int = 11436,
@@ -721,6 +741,7 @@ class LayaClient:
         )
         self.reply_min_confidence = float(reply_min_confidence)
         self.rewrite_min_confidence = float(rewrite_min_confidence)
+        self.session_mode_min_confidence = float(session_mode_min_confidence)
         self.keepalive = keepalive
 
     async def decide(
@@ -827,7 +848,7 @@ class LayaClient:
                 allowed_by_qid={
                     "session_mode": frozenset({"ca", "ca_persist"})
                 },
-                min_conf_by_qid={"session_mode": self.min_confidence},
+                min_conf_by_qid={"session_mode": self.session_mode_min_confidence},
             )
             if mode_res.error and not merged.error:
                 merged = LayaDecideResult(

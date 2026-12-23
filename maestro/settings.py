@@ -80,13 +80,15 @@ class Settings:
     #: Fine-tuned catalog_project checkpoint (PyTorch sidecar :11437).
     laya_catalog_model: str = "laya:catalog-project-multilingual"
     laya_catalog_decide_port: int = 11437
-    #: Min confidence to bind a catalog id (stricter than session_mode).
+    #: Min confidence to bind a catalog id.
     laya_catalog_min_confidence: float = 0.45
     #: Fine-tuned reply_quality checkpoint (PyTorch sidecar :11438).
     laya_reply_model: str = "laya:reply-quality-multilingual"
     laya_reply_decide_port: int = 11438
     laya_timeout_s: float = 3.5
     laya_min_confidence: float = 0.30
+    #: Trust Laya ca vs ca_persist only at this bar (fail-open below).
+    laya_session_mode_min_confidence: float = 0.70
     #: High bar if harm_block is on (model has many false positives).
     laya_harm_min_confidence: float = 0.85
     #: When False (default), never block on harm_intent — allowlisted ops only.
@@ -525,8 +527,15 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     laya_timeout_s = float(os.environ.get("MAESTRO_LAYA_TIMEOUT_S") or 3.5)
     if laya_timeout_s < 1.0:
         laya_timeout_s = 1.0
-    # 0.30: laya:multilingual often lands ~0.30–0.34 on clear ca/ca_persist picks.
+    # 0.30: generic Laya decide floor (not used for session_mode).
     laya_min_confidence = float(os.environ.get("MAESTRO_LAYA_MIN_CONFIDENCE") or 0.30)
+    # 0.70: follow Laya ca / ca_persist only when the model is sure.
+    try:
+        laya_session_mode_min_confidence = float(
+            os.environ.get("MAESTRO_LAYA_SESSION_MODE_MIN_CONFIDENCE") or 0.70
+        )
+    except (TypeError, ValueError):
+        laya_session_mode_min_confidence = 0.70
     # 0.85: only used when MAESTRO_LAYA_HARM_BLOCK is on.
     laya_harm_min_confidence = float(
         os.environ.get("MAESTRO_LAYA_HARM_MIN_CONFIDENCE") or 0.85
@@ -778,6 +787,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         laya_reply_decide_port=laya_reply_decide_port,
         laya_timeout_s=laya_timeout_s,
         laya_min_confidence=laya_min_confidence,
+        laya_session_mode_min_confidence=laya_session_mode_min_confidence,
         laya_harm_min_confidence=laya_harm_min_confidence,
         laya_harm_block=laya_harm_block,
         laya_reply_min_confidence=laya_reply_min_confidence,

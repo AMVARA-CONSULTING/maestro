@@ -41,21 +41,28 @@ def test_parse_answer() -> None:
         "session_mode",
         {"choice": "ca", "confidence": 0.8},
         allowed=frozenset({"ca", "ca_persist"}),
-        min_confidence=0.30,
+        min_confidence=0.70,
     )
     assert ok.ok and ok.choice == "ca"
     low = _parse_answer(
         "session_mode",
-        {"choice": "ca", "confidence": 0.1},
+        {"choice": "ca_persist", "confidence": 0.468},
         allowed=frozenset({"ca", "ca_persist"}),
-        min_confidence=0.30,
+        min_confidence=0.70,
     )
     assert not low.ok
+    edge = _parse_answer(
+        "session_mode",
+        {"choice": "ca_persist", "confidence": 0.70},
+        allowed=frozenset({"ca", "ca_persist"}),
+        min_confidence=0.70,
+    )
+    assert edge.ok and edge.choice == "ca_persist"
     bad = _parse_answer(
         "session_mode",
         {"choice": "ask_human", "confidence": 0.99},
         allowed=frozenset({"ca", "ca_persist"}),
-        min_confidence=0.30,
+        min_confidence=0.70,
     )
     assert not bad.ok
     print("OK parse_answer")
@@ -304,10 +311,23 @@ def test_session_mode_heuristics() -> None:
     assert not looks_like_oneshot_qa("vamos a actualizar la web de km0 con un plan")
     assert looks_like_persist_work("vamos a hacer un plan para migrar gitlab")
     assert not looks_like_persist_work("qué versión tiene gitlab?")
+    osus = "can you review how https://osus.tech/ fits our stack? Create thread"
+    assert looks_like_persist_work(osus), osus
+    assert not looks_like_oneshot_qa(osus), osus
+    assert looks_like_persist_work("Create thred")
+    assert looks_like_persist_work("open a thread")
+    assert looks_like_persist_work("crea un hilo")
+    assert not looks_like_oneshot_qa("Create thread")
+    # Bare ? is not enough for oneshot; Cursor router handles unsure NL.
+    assert not looks_like_oneshot_qa(
+        "can you review how https://osus.tech/ fits our stack?"
+    )
     q = question_session_mode()
     blob = (q["instructions"] + " " + " ".join(q["criteria"].values())).casefold()
     assert "ticket" in blob and "8434" in blob
     assert "3573" in blob and "sleep" in blob
+    assert "create thread" in blob
+    assert "thred" in blob
     print("OK session_mode_heuristics")
 
 
@@ -326,6 +346,7 @@ def main() -> int:
     settings = load_settings(ROOT)
     assert settings.laya_harm_min_confidence >= 0.80
     assert settings.laya_rewrite_min_confidence >= 0.70
+    assert settings.laya_session_mode_min_confidence >= 0.70
     assert settings.laya_harm_block is False, "harm hard-block must default off"
 
     def _client() -> LayaClient:
@@ -336,6 +357,7 @@ def main() -> int:
             model=settings.laya_model,
             timeout_s=max(settings.laya_timeout_s, 8.0),
             min_confidence=settings.laya_min_confidence,
+            session_mode_min_confidence=settings.laya_session_mode_min_confidence,
             harm_min_confidence=settings.laya_harm_min_confidence,
             reply_min_confidence=settings.laya_reply_min_confidence,
             rewrite_min_confidence=settings.laya_rewrite_min_confidence,

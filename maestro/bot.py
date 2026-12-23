@@ -847,6 +847,7 @@ class MaestroBot(discord.Client):
             model=settings.laya_model,
             timeout_s=settings.laya_timeout_s,
             min_confidence=settings.laya_min_confidence,
+            session_mode_min_confidence=settings.laya_session_mode_min_confidence,
             harm_min_confidence=settings.laya_harm_min_confidence,
             reply_min_confidence=settings.laya_reply_min_confidence,
             rewrite_min_confidence=settings.laya_rewrite_min_confidence,
@@ -1889,33 +1890,21 @@ class MaestroBot(discord.Client):
             mode = result.get("session_mode")
             body = text.strip() or "(empty message)"
             if mode.ok and mode.choice in {"ca", "ca_persist"}:
-                # Clear oneshot Q&A (ticket status, version, …) beats a sticky
-                # Laya ca_persist pick — same pattern as catalog ticket override.
-                if mode.choice == "ca_persist" and looks_like_oneshot_qa(text):
-                    inv = NLInvoke(command="ca", args={"text": body})
-                    status_parts.append(
-                        f"Laya `/ca_persist` → oneshot `/ca` "
-                        f"({_laya_score(mode.confidence)})"
-                    )
-                    logger.info(
-                        "laya session_mode override ca_persist→ca "
-                        "(oneshot Q&A) conf=%.3f",
-                        mode.confidence,
-                    )
-                else:
-                    inv = NLInvoke(
-                        command=mode.choice,
-                        args={"text": body},
-                    )
-                    status_parts.append(
-                        f"Laya decide: `/{mode.choice}` "
-                        f"({_laya_score(mode.confidence)})"
-                    )
-                    logger.info(
-                        "laya session_mode choice=%s conf=%.3f",
-                        mode.choice,
-                        mode.confidence,
-                    )
+                # Trust Laya only at session_mode min (default 0.70).
+                # Heuristics must not veto a confident pick.
+                inv = NLInvoke(
+                    command=mode.choice,
+                    args={"text": body},
+                )
+                status_parts.append(
+                    f"Laya decide: `/{mode.choice}` "
+                    f"({_laya_score(mode.confidence)})"
+                )
+                logger.info(
+                    "laya session_mode choice=%s conf=%.3f",
+                    mode.choice,
+                    mode.confidence,
+                )
             else:
                 logger.info(
                     "laya session_mode fail-open err=%s choice=%s conf=%.3f",

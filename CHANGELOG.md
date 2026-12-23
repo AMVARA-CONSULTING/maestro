@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.48] - 2026-12-23
+
+- Laya `session_mode` trusts `ca` / `ca_persist` only at confidence **0.70**. A confident pick is followed; Python oneshot heuristics no longer veto persist. Below 0.70: heuristics (thread / Create thread cues; no bare `?` oneshot) then Cursor NL router.
+
 ## [0.6.33] - 2026-12-13
 
 - Smart Session pipeline merges on-disk `session_summary` before ranking so backfill is visible without waiting for a bot restart.

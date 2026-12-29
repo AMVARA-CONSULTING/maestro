@@ -22,6 +22,10 @@ _GROUP_ORDER: tuple[tuple[str, str, frozenset[str]], ...] = (
                 "code-task",
                 "octopus",
                 "blockbench",
+                "blockbench-handheld-calibration",
+                "blockbench-mechanical-animation",
+                "blockbench-multiblock",
+                "blockbench-wearable",
             }
         ),
     ),

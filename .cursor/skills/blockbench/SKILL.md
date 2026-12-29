@@ -60,6 +60,11 @@ ssh home 'cd ~/blockbench-workspace && ~/.local/bin/cursor-agent --print --trust
 
 4. Tell that agent to load `blockbench-use` first, then the domain skill
    (`blockbench-modeling`, `blockbench-texturing`, `blockbench-animation`, …).
+   Also load a local skill when the ask matches:
+   - handheld item hold: `blockbench-handheld-calibration`
+   - machine, tool, or robot clips: `blockbench-mechanical-animation`
+   - multiblock machine: `blockbench-multiblock`
+   - armor or player-attached equipment: `blockbench-wearable`
 5. Keep files under `~/blockbench-workspace` unless Luipy names another path.
 6. Copy preview PNGs back to the Maestro outbound dir when Discord needs them.
 
@@ -98,3 +103,7 @@ Do **not** modify existing Infinity Factory assets unless Luipy asks.
 
 - `ssh home 'cat ~/outils/blockbench-mcp/README.md'`
 - Upstream skills live in `~/.cursor/skills/blockbench-*` on the home PC.
+- Local production skills, version `1.0.0`: `blockbench-handheld-calibration`,
+  `blockbench-mechanical-animation`, `blockbench-multiblock`, `blockbench-wearable`.
+  Installed on the home PC in `~/.cursor/skills/` and on Maestro in
+  `.cursor/skills/`. Rollback: `~/outils/blockbench-local/ROLLBACK.md`.

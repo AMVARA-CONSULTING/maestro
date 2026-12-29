@@ -2,6 +2,9 @@
 
 Maestro skill: `.cursor/skills/blockbench/SKILL.md`.
 Host pack: `contexts/blockbench/CONTEXT.md` (host-local).
+Local production skills `1.0.0`: `blockbench-handheld-calibration`,
+`blockbench-mechanical-animation`, `blockbench-multiblock`, `blockbench-wearable`.
+Rollback: home `~/outils/blockbench-local/ROLLBACK.md`.
 
 Modeling runs on PC Home Ubuntu (`ssh home`). See
 `~/outils/blockbench-mcp/README.md` on that host for install paths,

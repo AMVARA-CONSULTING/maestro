@@ -27,6 +27,10 @@ def main() -> int:
         "humanizer",
         "octopus",
         "blockbench",
+        "blockbench-handheld-calibration",
+        "blockbench-mechanical-animation",
+        "blockbench-multiblock",
+        "blockbench-wearable",
         "browser-tools",
         "weekly",
         "google-cloud",
@@ -50,6 +54,10 @@ def main() -> int:
     assert "**Maestro skills · `tools`**" in tools
     assert "`archify`" in tools
     assert "`blockbench`" in tools
+    assert "`blockbench-handheld-calibration`" in tools
+    assert "`blockbench-mechanical-animation`" in tools
+    assert "`blockbench-multiblock`" in tools
+    assert "`blockbench-wearable`" in tools
     assert "`browser-tools`" not in tools
 
     ops = format_list_skills(skills_dir, group="ops")

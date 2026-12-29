@@ -19,7 +19,7 @@ Schema:
 - `ping` — args `{}` — connectivity / latency check only
 - `help` — args `{}` — list commands
 - `list_projects` — args `{"host":"all"}` (optional; omit or `all` = every host; or a concrete host id from the live catalog)
-- `list_skills` — args `{"group":"all"}` (optional; `all` / `tools` / `hyperframes` / `docs` / `ops` / `policy` / `other`) — Maestro skills & opt-in tools (brag, archify, humanizer, …)
+- `list_skills` — args `{"group":"all"}` (optional; `all` / `tools` / `hyperframes` / `docs` / `ops` / `policy` / `other`) — Maestro skills & opt-in tools (brag, archify, humanizer, blockbench, …)
 - `ca` — args `{"text":"<non-empty task>"}` — one-shot cursor-agent (no Discord thread; always Auto)
 - `ca_persist` — args `{"text":"<non-empty first task>","model":"<optional>"}` — persistent Discord thread + Cursor / agent-local `--resume` session. Omit `model` (or use `auto`) unless the operator clearly asks for an allowed non-Auto model for **that** thread. Allowed non-Auto ids today: `claude-opus-4-8-high`, `claude-opus-5-5-high`, `grok-4.7-high`, `cursor-grok-4.6-high`, `cursor-grok-4.5-high`, `composer-2.5`, `gemma4`, `qwen`. Never invent other model ids.
 - `restart_maestro` — args `{"force":false}` — restart **this** Discord bot only (`force:true` only if they clearly want to kill busy `/ca` jobs)

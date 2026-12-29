@@ -26,6 +26,7 @@ def main() -> int:
         "brag",
         "humanizer",
         "octopus",
+        "blockbench",
         "browser-tools",
         "weekly",
         "google-cloud",
@@ -48,6 +49,7 @@ def main() -> int:
     tools = format_list_skills(skills_dir, group="tools")
     assert "**Maestro skills · `tools`**" in tools
     assert "`archify`" in tools
+    assert "`blockbench`" in tools
     assert "`browser-tools`" not in tools
 
     ops = format_list_skills(skills_dir, group="ops")

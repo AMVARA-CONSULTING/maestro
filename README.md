@@ -37,6 +37,7 @@ A free agent only sees the folder where it was started. Maestro already has the 
 In one thread it can work a project on host A, then use a tool that lives on host B, without installing anything new. Examples:
 
 - **Browser** — `chrome-mcp` (preferred) or `selenium-chrome` for real UI checks, screenshots, login flows
+- **Blockbench** — modeling / texturing / animation on PC Home Ubuntu (`ssh home`); skill `blockbench`
 - **OpenCloud hangar** — Maestro Space over WebDAV (`human_input/` → Maestro, `maestro_input/` → humans, `others/`)
 - **Tracker / mail / ops** — Redmine notes, host journals, certs, service health, and other catalogued services
 

@@ -29,6 +29,19 @@ _IMAGE_SUFFIXES = {
     ".tif",
     ".tiff",
 }
+_AUDIO_CONTENT_TYPES = {
+    "audio/ogg",
+    "audio/opus",
+    "audio/wav",
+    "audio/wave",
+    "audio/x-wav",
+    "audio/vnd.wave",
+    "application/ogg",
+}
+_AUDIO_SUFFIXES = {
+    ".ogg",
+    ".wav",
+}
 _DOC_CONTENT_TYPES = {
     "application/pdf",
     "application/json",
@@ -94,7 +107,7 @@ class SavedAttachment:
     original_filename: str
     content_type: str
     size: int
-    kind: str  # image | document
+    kind: str  # image | document | audio
 
 
 @dataclass(frozen=True)
@@ -129,9 +142,22 @@ def is_image_attachment(att: discord.Attachment) -> bool:
     return suffix in _IMAGE_SUFFIXES
 
 
-def is_document_attachment(att: discord.Attachment) -> bool:
-    """PDF, ZIP, logs, and other text-like files (not images)."""
+def is_audio_attachment(att: discord.Attachment) -> bool:
+    """OGG / WAV (filename suffix or matching audio MIME)."""
     if is_image_attachment(att):
+        return False
+    suffix = Path(att.filename or "").suffix.casefold()
+    if suffix in _AUDIO_SUFFIXES:
+        return True
+    ct = (att.content_type or "").strip().casefold()
+    # Discord may send "audio/ogg; codecs=opus".
+    ct_base = ct.split(";", 1)[0].strip()
+    return ct_base in _AUDIO_CONTENT_TYPES
+
+
+def is_document_attachment(att: discord.Attachment) -> bool:
+    """PDF, ZIP, logs, and other text-like files (not images or audio)."""
+    if is_image_attachment(att) or is_audio_attachment(att):
         return False
     ct = (att.content_type or "").strip().casefold()
     if ct in _DOC_CONTENT_TYPES or ct.startswith("text/"):
@@ -145,7 +171,11 @@ def is_document_attachment(att: discord.Attachment) -> bool:
 
 
 def is_allowed_attachment(att: discord.Attachment) -> bool:
-    return is_image_attachment(att) or is_document_attachment(att)
+    return (
+        is_image_attachment(att)
+        or is_audio_attachment(att)
+        or is_document_attachment(att)
+    )
 
 
 def list_allowed_attachments(message: discord.Message) -> list[discord.Attachment]:
@@ -190,7 +220,8 @@ def format_attached_files_block(saved: list[SavedAttachment]) -> str:
         "### Attached files",
         "",
         "Local files on the Maestro host. Use the Read tool on these paths "
-        "(images, PDFs, ZIPs, logs, and text).",
+        "(images, PDFs, ZIPs, logs, text, and audio .ogg/.wav). "
+        "For audio, inspect with ffprobe/ffmpeg on lu-zero if needed.",
         "",
     ]
     for item in saved:
@@ -302,7 +333,12 @@ async def save_message_attachments(
     for att in files:
         name = safe_filename(att.filename)
         out = dest_dir / f"{message.id}-{att.id}-{name}"
-        kind = "image" if is_image_attachment(att) else "document"
+        if is_image_attachment(att):
+            kind = "image"
+        elif is_audio_attachment(att):
+            kind = "audio"
+        else:
+            kind = "document"
         try:
             await att.save(out)
             size = out.stat().st_size if out.is_file() else int(att.size or 0)

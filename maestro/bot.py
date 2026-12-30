@@ -17,6 +17,8 @@ from maestro.attachments import (
     SavedAttachment,
     count_attached_files_in_prompt,
     format_attached_files_block,
+    is_audio_attachment,
+    is_image_attachment,
     list_allowed_attachments,
     merge_text_with_attachments,
     oneshot_attachments_dir,
@@ -218,7 +220,7 @@ _HELP = f"""**Maestro v{__version__}** — MVP · **allowlist** (restart: Luipy 
 • Smart Session Resolver: NL `ca_persist` via `smart_session.mode` (`off`/`shadow`/`active`; Gemma+Cursor fallback; active resume/clarify)
 • Persist idle TTL: **7d** default · daily restart-safe sweep → `/doc_and_thread_end` (abort sweep on Cursor quota; override `MAESTRO_THREAD_IDLE_TTL_DAYS` / `discord.thread_idle_ttl_days`; `0` = off). Skip threads with `perpetual: true` (`/perpetual` toggle)
 • Persist thread title: bound → `project · host · stamp`; unbound / soft-`maestro` → slug from first msg (new threads only)
-• Attachments (images, PDF, ZIP, logs/text) → cached for the agent; purge on `/thread_end` (TTL 72h)
+• Attachments (images, PDF, ZIP, logs/text, .ogg/.wav) → cached for the agent; purge on `/thread_end` (TTL 72h)
 • Outbound files: agent saves under `data/outbound/…` (images, JSON, HTML, PDF, logs, …); Maestro **attaches** them after the turn
 • Redmine (MaestroBot): **one** close note — project hub → else one primary ticket → else #8077 (skip with `/thread_end clean:Yes|Super|Ultra`)
 • **No secrets** on Discord · never wipe end-user data without scoped OK from Luipy
@@ -3067,10 +3069,12 @@ class MaestroBot(discord.Client):
         except Exception as e:
             return None, f"{name}: {type(e).__name__}: {e}"
         ct = (attachment.content_type or "").strip() or "application/octet-stream"
-        suffix = path.suffix.casefold()
-        kind = "image" if ct.startswith("image/") or suffix in {
-            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
-        } else "document"
+        if is_image_attachment(attachment):
+            kind = "image"
+        elif is_audio_attachment(attachment):
+            kind = "audio"
+        else:
+            kind = "document"
         return (
             SavedAttachment(
                 path=path.resolve(),

@@ -49,7 +49,7 @@ Same thread: read a log here, execute there, return one answer.
 |------------|----------------|
 | **NL + slash** | Natural language and slash commands in the same home channel or persist thread |
 | **Persistent sessions** | Discord threads bound to a resumable Cursor chat (`/ca_persist`; in-thread follow-ups need a leading **@Maestro**; busy queue) |
-| **Attachment ingest** | Reads images, screenshots, logs, PDF, ZIP, and text-like files from the message |
+| **Attachment ingest** | Reads images, screenshots, logs, PDF, ZIP, text-like files, and audio `.ogg` / `.wav` from the message |
 | **Outbound media** | Attaches agent files from `data/outbound/` (images, JSON, HTML, PDF, logs, …) to the Discord reply |
 | **File hangar** | Lists / downloads / uploads via OpenCloud WebDAV (survives Discord attachment TTL) |
 | **Remote tools** | Invokes fleet services already on catalog hosts (Chrome, OpenCloud, …) over SSH |

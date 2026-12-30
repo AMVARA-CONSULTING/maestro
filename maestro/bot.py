@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,7 @@ from maestro.cursor_agent import (
     SoftWallTimeout,
     SOFT_WALL_CHECKPOINT_PROMPT,
     call_cursor_agent_session,
+    next_persist_slice_timeout,
     create_cursor_chat,
     resolve_agent_local_bin,
     wants_ask_mode,
@@ -2591,9 +2593,10 @@ class MaestroBot(discord.Client):
         ask_mode = wants_ask_mode(task)
         soft_s = float(self.settings.cursor_agent_soft_timeout)
         hard_s = float(self.settings.cursor_agent_timeout)
-        max_nudges = int(self.settings.cursor_agent_soft_max_nudges)
+        persist_hard_s = float(self.settings.cursor_agent_persist_timeout)
         # Soft checkpoint only for persist resumes (queue must stay intact).
-        use_soft = bool(resume_chat_id) and soft_s > 0 and max_nudges > 0
+        # Checkpoints auto-continue until the persist wall-clock cap.
+        use_soft = bool(resume_chat_id) and soft_s > 0
         session_guild_id = self._guild_id_from_channel(channel)
         if session_guild_id is None and outbound_dir is not None:
             # Persist outbound path is data/outbound/<thread_id>/ — map parent home.
@@ -2625,11 +2628,27 @@ class MaestroBot(discord.Client):
             nudges = 0
             current_task = task
             current_inject = inject_prompt_template
+            turn_started = time.monotonic()
             try:
                 while True:
-                    # Persist soft wall: each attempt uses soft_s until nudge budget
-                    # is exhausted (then hard TimeoutError; queue drop stays on hard only).
-                    timeout_s = soft_s if use_soft else hard_s
+                    # Persist: soft checkpoints auto-continue until wall-clock
+                    # persist_hard_s. Queue drop stays on the hard TimeoutError only.
+                    if use_soft:
+                        elapsed = time.monotonic() - turn_started
+                        slice_spec = next_persist_slice_timeout(
+                            elapsed_seconds=elapsed,
+                            soft_seconds=soft_s,
+                            hard_seconds=persist_hard_s,
+                        )
+                        if slice_spec is None:
+                            raise TimeoutError(
+                                f"{runner} persist hard wall after {elapsed:.0f}s "
+                                f"(limit={persist_hard_s:.0f}s, soft={soft_s:.0f}s, "
+                                f"local chat {resume_chat_id})"
+                            )
+                        timeout_s, slice_soft = slice_spec
+                    else:
+                        timeout_s, slice_soft = hard_s, False
                     try:
                         result = await call_cursor_agent_session(
                             bin_path=self.settings.cursor_agent_bin,
@@ -2643,7 +2662,7 @@ class MaestroBot(discord.Client):
                             resume_chat_id=resume_chat_id,
                             inject_prompt_template=current_inject,
                             proc_slot=proc_slot,
-                            soft_wall=use_soft,
+                            soft_wall=slice_soft,
                             backend=resolved.backend,
                             agent_local_bin=self.settings.agent_local_bin,
                             ollama_base_url=self.settings.ollama_base_url,
@@ -2651,29 +2670,24 @@ class MaestroBot(discord.Client):
                             cli_mode="ask" if ask_mode else "agent",
                         )
                         break
-                    except SoftWallTimeout as e:
+                    except SoftWallTimeout:
                         nudges += 1
-                        if nudges > max_nudges:
-                            raise TimeoutError(
-                                f"{runner} hard wall after {nudges} soft "
-                                f"checkpoint(s) (soft={soft_s:.0f}s, hard={hard_s:.0f}s, "
-                                f"local chat {resume_chat_id})"
-                            ) from e
                         mins = max(1, int(round(soft_s / 60.0)))
                         logger.warning(
-                            "soft wall checkpoint source=%s chat=%s nudge=%s/%s soft=%ss",
+                            "soft wall checkpoint source=%s chat=%s nudge=%s "
+                            "soft=%ss persist_hard=%ss auto-continue",
                             source,
                             resume_chat_id or "-",
                             nudges,
-                            max_nudges,
                             int(soft_s),
+                            int(persist_hard_s),
                         )
                         await send_extra(
                             f"**Soft wall** · {mins} min · checkpoint injected · "
-                            f"queue **kept** ({nudges}/{max_nudges})"
+                            f"auto-continue · queue **kept** ({nudges})"
                         )
                         beat.update_detail(
-                            f"Soft wall checkpoint ({nudges}/{max_nudges})"
+                            f"Soft wall checkpoint ({nudges}) · auto-continue"
                         )
                         current_task = SOFT_WALL_CHECKPOINT_PROMPT
                         current_inject = False

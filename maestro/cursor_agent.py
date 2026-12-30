@@ -35,8 +35,8 @@ class AgentCancelled(Exception):
 class SoftWallTimeout(TimeoutError):
     """Agent killed after the soft wall; caller may inject a checkpoint resume.
 
-    Soft wall must not clear the persist thread queue. Hard wall (plain
-    TimeoutError after nudge budget) keeps the existing drop-queue behaviour.
+    Soft wall must not clear the persist thread queue. The persist hard wall is
+    a wall-clock cap (plain TimeoutError); that path keeps drop-queue behaviour.
     """
 
     def __init__(self, message: str, *, timeout_seconds: float) -> None:
@@ -44,13 +44,38 @@ class SoftWallTimeout(TimeoutError):
         self.timeout_seconds = float(timeout_seconds)
 
 
+# Remaining persist time below this is treated as the hard wall already reached.
+PERSIST_HARD_WALL_MIN_REMAINING = 1.0
+
+
+def next_persist_slice_timeout(
+    *,
+    elapsed_seconds: float,
+    soft_seconds: float,
+    hard_seconds: float,
+) -> tuple[float, bool] | None:
+    """Return ``(timeout, soft_wall)`` for the next persist attempt.
+
+    Soft checkpoints apply only while remaining wall-clock time is strictly
+    above the soft limit. The last slice uses remaining time as a hard timeout.
+    ``None`` means the persist hard wall is already reached.
+    """
+    remaining = float(hard_seconds) - max(0.0, float(elapsed_seconds))
+    if remaining < PERSIST_HARD_WALL_MIN_REMAINING:
+        return None
+    soft = float(soft_seconds)
+    if soft > 0 and remaining > soft:
+        return soft, True
+    return remaining, False
+
+
 # Injected on soft wall for persist resumes (English, ASD-STE100-friendly).
-SOFT_WALL_CHECKPOINT_PROMPT = """Soft wall: this turn has been running for the configured soft limit and was paused by Maestro.
+SOFT_WALL_CHECKPOINT_PROMPT = """Soft wall: Maestro paused this turn at the configured checkpoint and will resume automatically.
 
 Review what you already did and the current workspace state. Say clearly whether (1) the operator task was already finished, (2) you were still working productively, or (3) you were stuck, looping, or blocked.
 
 If finished, report the result only.
-If still working, apologize briefly for the interrupt, continue from the last safe point, and avoid repeating completed work.
+If still working, continue from the last safe point. Do not stop because of this checkpoint. Do not repeat completed work.
 If stuck or in error, stop and report the failure with the smallest useful next step for the operator.
 
 Do not restart the whole task from scratch unless necessary."""

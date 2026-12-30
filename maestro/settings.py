@@ -50,6 +50,7 @@ class Settings:
     cursor_agent_timeout: float
     cursor_agent_soft_timeout: float
     cursor_agent_soft_max_nudges: int
+    cursor_agent_persist_timeout: float
     cursor_agent_default_model: str
     workspace: Path
     state_dir: Path
@@ -393,22 +394,34 @@ def load_settings(repo_root: Path | None = None) -> Settings:
     host_cfg = raw.get("host") or {}
     nl_cfg = raw.get("nl") or {}
     default_timeout = float(ca_cfg.get("timeout_seconds") or 3600)
+    persist_timeout = float(
+        os.environ.get("MAESTRO_CURSOR_PERSIST_TIMEOUT")
+        or ca_cfg.get("persist_timeout_seconds")
+        or 7200
+    )
+    if persist_timeout <= 0:
+        persist_timeout = default_timeout
+    # Persist coding turns must be able to last at least as long as oneshot.
+    if persist_timeout < default_timeout:
+        persist_timeout = default_timeout
     soft_timeout = float(
         os.environ.get("MAESTRO_CURSOR_SOFT_TIMEOUT")
         or ca_cfg.get("soft_timeout_seconds")
         or 1500
     )
+    # Kept for config compat. Persist checkpoints auto-continue until the
+    # persist wall-clock cap; this budget no longer kills the turn.
     soft_max_nudges = int(
         os.environ.get("MAESTRO_CURSOR_SOFT_MAX_NUDGES")
         or ca_cfg.get("soft_max_nudges")
-        or 2
+        or 0
     )
     if soft_max_nudges < 0:
         soft_max_nudges = 0
     if soft_timeout < 0:
         soft_timeout = 0.0
-    # Soft wall only makes sense strictly below the hard wall.
-    if soft_timeout > 0 and soft_timeout >= default_timeout:
+    # Soft wall only makes sense strictly below the persist hard wall.
+    if soft_timeout > 0 and soft_timeout >= persist_timeout:
         soft_timeout = 0.0
 
     token = os.environ.get("DISCORD_TOKEN", "").strip()
@@ -738,6 +751,7 @@ def load_settings(repo_root: Path | None = None) -> Settings:
         cursor_agent_timeout=default_timeout,
         cursor_agent_soft_timeout=soft_timeout,
         cursor_agent_soft_max_nudges=soft_max_nudges,
+        cursor_agent_persist_timeout=persist_timeout,
         cursor_agent_default_model=resolve_cursor_model(
             str(
                 os.environ.get("MAESTRO_CURSOR_MODEL")

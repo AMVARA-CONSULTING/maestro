@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.51] - 2026-12-30
+
+- Persist `/ca` checkpoints auto-continue the same Cursor chat. Maestro no longer hard-stops after 3 soft walls. Persist wall-clock cap is **7200s** (2h) so long coding turns can finish. Oneshot `/ca` stays **3600s**.
+
 ## [0.6.50] - 2026-12-29
 
 - Register local Blockbench skills `blockbench-handheld-calibration`, `blockbench-mechanical-animation`, `blockbench-multiblock`, and `blockbench-wearable`. `/list_skills` lists them under tools.

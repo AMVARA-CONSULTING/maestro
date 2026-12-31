@@ -35,8 +35,9 @@ class AgentCancelled(Exception):
 class SoftWallTimeout(TimeoutError):
     """Agent killed after the soft wall; caller may inject a checkpoint resume.
 
-    Soft wall must not clear the persist thread queue. The persist hard wall is
-    a wall-clock cap (plain TimeoutError); that path keeps drop-queue behaviour.
+    Soft wall must not clear the persist thread queue. An optional persist
+    hard wall is a wall-clock cap (plain TimeoutError); that path keeps
+    drop-queue behaviour. Default persist has no hard wall.
     """
 
     def __init__(self, message: str, *, timeout_seconds: float) -> None:
@@ -56,14 +57,23 @@ def next_persist_slice_timeout(
 ) -> tuple[float, bool] | None:
     """Return ``(timeout, soft_wall)`` for the next persist attempt.
 
-    Soft checkpoints apply only while remaining wall-clock time is strictly
-    above the soft limit. The last slice uses remaining time as a hard timeout.
-    ``None`` means the persist hard wall is already reached.
+    ``hard_seconds <= 0`` means no persist wall-clock cap. Soft checkpoints
+    then repeat until the agent finishes or the operator stops the turn.
+
+    With a positive cap, soft checkpoints apply only while remaining
+    wall-clock time is strictly above the soft limit. The last slice uses
+    remaining time as a hard timeout. ``None`` means the persist hard wall
+    is already reached, or persist is unbounded with no soft checkpoint.
     """
-    remaining = float(hard_seconds) - max(0.0, float(elapsed_seconds))
+    soft = float(soft_seconds)
+    hard = float(hard_seconds)
+    if hard <= 0:
+        if soft > 0:
+            return soft, True
+        return None
+    remaining = hard - max(0.0, float(elapsed_seconds))
     if remaining < PERSIST_HARD_WALL_MIN_REMAINING:
         return None
-    soft = float(soft_seconds)
     if soft > 0 and remaining > soft:
         return soft, True
     return remaining, False
@@ -379,7 +389,7 @@ async def call_cursor_agent_session(
     user_request: str,
     model: str,
     session_context: str | None = None,
-    timeout_seconds: float = 3600.0,
+    timeout_seconds: float | None = 3600.0,
     resume_chat_id: str | None = None,
     inject_prompt_template: bool = True,
     proc_slot: AgentProcSlot | None = None,
@@ -537,8 +547,13 @@ async def call_cursor_agent_session(
                 await proc.communicate()
             except Exception:
                 pass
+            limit = (
+                "unbounded"
+                if timeout_seconds is None
+                else f"{timeout_seconds}s"
+            )
             msg = (
-                f"{runner_name} timed out after {timeout_seconds}s "
+                f"{runner_name} timed out after {limit} "
                 f"(local {local_id}, chat {chat_label})"
             )
             if soft_wall:

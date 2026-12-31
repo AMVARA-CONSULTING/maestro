@@ -5,6 +5,10 @@ Discord presence shows `Watching vX.Y.Z` after `/restart_maestro`.
 
 The **0.5.x** line began at **v0.5.2** (git had no literal `0.5.0` tag; this document covers the full 0.5 series through **0.6.0**).
 
+## [0.6.53] - 2026-12-31
+
+- Persist `/ca` has no wall-clock cap by default (`persist_timeout_seconds` 0). Soft checkpoints every 25 min still auto-continue the same chat. Oneshot `/ca` stays **3600s**. Stop remains the manual kill. A positive persist cap is still optional.
+
 ## [0.6.52] - 2026-12-30
 
 - Inbound Discord attachments now accept `.ogg` and `.wav` (including Discord voice notes). Files save under `data/attachments/` and the path is injected for the agent.

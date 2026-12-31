@@ -26,7 +26,7 @@
     "agent_local_bin": "/usr/local/bin/agent-local",
     "timeout_seconds": 3600,
     "soft_timeout_seconds": 1500,
-    "persist_timeout_seconds": 7200,
+    "persist_timeout_seconds": 0,
     "soft_max_nudges": 0,
     "workspace": "/path/to/workspace",
     "default_model": "auto"

@@ -2596,9 +2596,8 @@ class MaestroBot(discord.Client):
         soft_s = float(self.settings.cursor_agent_soft_timeout)
         hard_s = float(self.settings.cursor_agent_timeout)
         persist_hard_s = float(self.settings.cursor_agent_persist_timeout)
-        # Soft checkpoint only for persist resumes (queue must stay intact).
-        # Checkpoints auto-continue until the persist wall-clock cap.
-        use_soft = bool(resume_chat_id) and soft_s > 0
+        # Persist resumes: soft checkpoints auto-continue. Default cap is off.
+        use_persist_slices = bool(resume_chat_id)
         session_guild_id = self._guild_id_from_channel(channel)
         if session_guild_id is None and outbound_dir is not None:
             # Persist outbound path is data/outbound/<thread_id>/ — map parent home.
@@ -2633,9 +2632,9 @@ class MaestroBot(discord.Client):
             turn_started = time.monotonic()
             try:
                 while True:
-                    # Persist: soft checkpoints auto-continue until wall-clock
-                    # persist_hard_s. Queue drop stays on the hard TimeoutError only.
-                    if use_soft:
+                    # Persist: checkpoints auto-continue. persist_hard_s <= 0
+                    # means no wall-clock cap. Queue drop stays on TimeoutError.
+                    if use_persist_slices:
                         elapsed = time.monotonic() - turn_started
                         slice_spec = next_persist_slice_timeout(
                             elapsed_seconds=elapsed,
@@ -2643,12 +2642,16 @@ class MaestroBot(discord.Client):
                             hard_seconds=persist_hard_s,
                         )
                         if slice_spec is None:
-                            raise TimeoutError(
-                                f"{runner} persist hard wall after {elapsed:.0f}s "
-                                f"(limit={persist_hard_s:.0f}s, soft={soft_s:.0f}s, "
-                                f"local chat {resume_chat_id})"
-                            )
-                        timeout_s, slice_soft = slice_spec
+                            if persist_hard_s <= 0:
+                                timeout_s, slice_soft = None, False
+                            else:
+                                raise TimeoutError(
+                                    f"{runner} persist hard wall after {elapsed:.0f}s "
+                                    f"(limit={persist_hard_s:.0f}s, soft={soft_s:.0f}s, "
+                                    f"local chat {resume_chat_id})"
+                                )
+                        else:
+                            timeout_s, slice_soft = slice_spec
                     else:
                         timeout_s, slice_soft = hard_s, False
                     try:
